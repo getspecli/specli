@@ -1,9 +1,12 @@
 # Changelog
 
-## 0.6.0
-- Settings dialog (⚙ in the toolbar): a form to set aliases for the built-in statuses, the allowed statuses and extra placeholder words, stored in `~/.specli/config.yaml`; it applies immediately.
+## 0.7.0
+- Settings dialog (⚙ in the sidebar footer): a form to set aliases for the built-in statuses, the allowed statuses and extra placeholder words, stored in `~/.specli/config.yaml`; it applies immediately.
 - New built-in status colour: `archived` (grey).
 - User configuration in `~/.specli/config.yaml` (`%USERPROFILE%\.specli\config.yaml` on Windows) with the same keys as `.specli.yml`, which overrides it per project. New `statuses:` list defines the allowed front matter statuses (other values are flagged by the new `unknown-status` rule; configured statuses without a built-in colour get one from a palette), `status-aliases` lets other wordings take the colour of a built-in status (e.g. `approved: [done]`), and `lint.extra-placeholders` adds words to the placeholder check without replacing the defaults.
+- Demo video (`docs/demo.mp4`) and the script that records it from the built binary (`e2e/demo.mjs`).
+
+## 0.6.0
 - Moving or renaming a file in the sidebar now rewrites the relative links in other Markdown files that point to it, and the relative links inside the moved file. Copying a file into another folder keeps its links working. Links in code blocks and inline code, external URLs and anchors are left alone.
 - `specli lint [directory] [--format text|json|github]` checks the specs without starting the server and exits 1 on findings, for CI and pre-commit hooks. `github` prints workflow annotations.
 - Lint rules are configurable in `.specli.yml` in the served folder: `disable` rules, custom `placeholders`, `ignore` globs and `require-sections` per path glob (new rule `missing-section`). Changes apply without a restart.
