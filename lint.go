@@ -11,7 +11,7 @@ import (
 // Issue is one finding of the Markdown spec linter.
 type Issue struct {
 	Line    int    `json:"line"`
-	Rule    string `json:"rule"` // placeholder | empty-section | broken-link | missing-section
+	Rule    string `json:"rule"` // placeholder | empty-section | broken-link | missing-section | unknown-status
 	Message string `json:"message"`
 }
 
@@ -33,10 +33,11 @@ type linkRef struct {
 // lintResult is what is derived from the file content alone, so it can be
 // cached per file version. Link targets are checked against the disk later.
 type lintResult struct {
-	status   string
-	issues   []Issue
-	links    []linkRef
-	headings []string // lower case titles, for the required sections check
+	status     string
+	statusLine int
+	issues     []Issue
+	links      []linkRef
+	headings   []string // lower case titles, for the required sections check
 }
 
 // lintMarkdown analyses the text of one Markdown file.
@@ -48,9 +49,9 @@ func lintMarkdown(text string, placeholders *regexp.Regexp) lintResult {
 	offset := 0 // lines taken by the front matter
 	if m := lintFrontRe.FindStringSubmatchIndex(text); m != nil {
 		fm := text[m[2]:m[3]]
-		if sm := lintStatusRe.FindStringSubmatch(fm); sm != nil {
-			v := strings.ToLower(strings.Trim(strings.TrimSpace(sm[1]), `"'`))
-			res.status = v
+		if sm := lintStatusRe.FindStringSubmatchIndex(fm); sm != nil {
+			res.status = strings.ToLower(strings.Trim(strings.TrimSpace(fm[sm[2]:sm[3]]), `"'`))
+			res.statusLine = 1 + strings.Count(text[:m[2]+sm[0]], "\n")
 		}
 		offset = strings.Count(text[:m[1]], "\n")
 		body = text[m[1]:]

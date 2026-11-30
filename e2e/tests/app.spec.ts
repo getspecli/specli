@@ -325,3 +325,27 @@ test('dropping a file from the desktop adds it to the specs', async ({ page }) =
   await expect(page.locator('#tree a.file[data-path="dropped.md"]')).toHaveCount(1);
   await expect(page.locator('#title')).toHaveText('dropped.md');
 });
+
+test('settings form: an alias gives a status the colour of a built-in one', async ({ page }) => {
+  const path = 'aliascheck.md';
+  await page.request.put('/api/file?path=' + path, { data: { content: '---\nstatus: freigegeben\n---\n# Alias\nok\n', baseMtime: '', eol: 'lf' } });
+  await page.goto('/#/' + path);
+  const chip = page.locator(`#tree a.file[data-path="${path}"] .status`);
+  await expect(chip).toHaveText('freigegeben');
+  await expect(chip).not.toHaveClass(/status-approved/);
+
+  await page.locator('#settings').click();
+  const dlg = page.locator('#set-dlg');
+  await expect(dlg.locator('.sd-row')).toHaveCount(5);
+  await dlg.locator('.sd-row').nth(2).locator('input').fill('Freigegeben');
+  await dlg.locator('.sd-row').nth(2).locator('input').press('Enter');
+  await dlg.getByRole('button', { name: 'Save' }).click();
+  await expect(dlg.locator('.gd-ok')).toHaveText('Saved.');
+  await expect(chip).toHaveClass(/status-approved/);
+
+  await dlg.locator('.sd-row').nth(2).locator('.tag button').click();
+  await dlg.getByRole('button', { name: 'Save' }).click();
+  await expect(chip).not.toHaveClass(/status-approved/);
+  await dlg.getByRole('button', { name: 'Close' }).click();
+  await page.request.post('/api/delete', { data: { path } });
+});

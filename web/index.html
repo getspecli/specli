@@ -26,6 +26,7 @@
         <span id="doc-status"></span>
         <button id="lint" title="Lint issues" hidden>⚠</button>
         <span class="spacer"></span>
+        <button id="settings" title="Settings" hidden>⚙</button>
         <button id="theme" title="Theme: auto (click to change)">◐</button>
         <div class="seg" id="modes">
           <button data-mode="edit">Editor</button>
@@ -92,6 +93,33 @@
       <div class="nd-actions">
         <button type="button" id="git-close">Close</button>
         <button type="submit" class="primary" id="git-commit">Commit</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="set-dlg" aria-labelledby="set-title">
+    <form method="dialog" id="set-form" autocomplete="off">
+      <h2 id="set-title">Settings</h2>
+      <p class="nd-path">Stored in <code id="set-path"></code> and used for every project. Comments in that file are not kept.</p>
+      <section class="sd-sec">
+        <h3>Status aliases</h3>
+        <p class="sd-hint">Other wordings that get the colour of a built-in status. Type a word and press Enter.</p>
+        <div id="set-aliases" class="sd-rows"></div>
+      </section>
+      <section class="sd-sec">
+        <h3>Allowed statuses</h3>
+        <p class="sd-hint">Optional. If you list any, other <code>status:</code> values are flagged in the lint (aliases are always allowed). Leave empty to accept any.</p>
+        <div id="set-allowed"></div>
+      </section>
+      <section class="sd-sec">
+        <h3>Extra placeholder words</h3>
+        <p class="sd-hint">Flagged in the lint in addition to <span id="set-defaults"></span>.</p>
+        <div id="set-extra"></div>
+      </section>
+      <p class="nd-error" id="set-error" hidden></p>
+      <p class="gd-ok" id="set-ok" hidden></p>
+      <div class="nd-actions">
+        <button type="button" id="set-close">Close</button>
+        <button type="submit" class="primary" id="set-save">Save</button>
       </div>
     </form>
   </dialog>

@@ -172,3 +172,55 @@ func TestLintCommand(t *testing.T) {
 		t.Errorf("bad format: want 2, got %d", code)
 	}
 }
+
+func TestUserConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	write(t, home, ".specli/config.yaml", "statuses: [Draft, Final]\nlint:\n  extra-placeholders: [WIP]\n")
+	root := t.TempDir()
+	write(t, root, "a.md", "---\nstatus: review\n---\n# A\nWIP\nTODO\n")
+	write(t, root, "b.md", "---\nstatus: final\n---\n# B\nok\n")
+
+	sc := newScanner(root, false)
+	files, err := sc.scan()
+	if err != nil || sc.cfgErr != nil {
+		t.Fatal(err, sc.cfgErr)
+	}
+	got := map[string]int{}
+	for _, f := range files {
+		got[f.Path] = f.Lint
+	}
+	// a.md: WIP + TODO (defaults kept) + unknown status
+	if got["a.md"] != 3 || got["b.md"] != 0 {
+		t.Errorf("lint counts: %v", got)
+	}
+	if st, _ := sc.statusConfig(); len(st) != 2 || st[0] != "draft" {
+		t.Errorf("statuses: %v", st)
+	}
+
+	// the project config overrides the user config
+	write(t, root, ".specli.yml", "statuses: [review]\n")
+	sc.scan()
+	files, _ = sc.scan()
+	for _, f := range files {
+		if f.Path == "b.md" && f.Lint != 1 {
+			t.Errorf("b.md should now have an unknown status, got %d", f.Lint)
+		}
+	}
+}
+
+func TestStatusAliases(t *testing.T) {
+	lc, err := parseLintConfig("statuses: [final]\nstatus-aliases:\n  approved: [Done, final]\n  draft: wip\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lc.aliases["done"] != "approved" || lc.aliases["wip"] != "draft" || !lc.statusAllowed("done") || lc.statusAllowed("other") {
+		t.Errorf("aliases: %v", lc.aliases)
+	}
+	for _, src := range []string{"status-aliases:\n  nope: [x]\n", "statuses:\n  done: green\n"} {
+		if _, err := parseLintConfig(src); err == nil {
+			t.Errorf("%q: want an error", src)
+		}
+	}
+}

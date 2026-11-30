@@ -188,6 +188,23 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .nd-actions button { padding: 6px 16px; }
 .nd-actions button:disabled { opacity: .5; cursor: default; }
 
+/* settings dialog */
+#set-dlg { border: 1px solid var(--border); border-radius: 12px; padding: 0; background: var(--bg); color: var(--fg); width: min(640px, calc(100vw - 32px)); box-shadow: 0 24px 60px rgba(0,0,0,.35); }
+#set-dlg::backdrop { background: rgba(0,0,0,.5); }
+#set-form { display: flex; flex-direction: column; gap: 12px; padding: 20px 22px; }
+#set-form h2 { font-size: 16px; font-weight: 600; }
+.sd-sec h3 { font-size: 13px; font-weight: 600; }
+.sd-hint { font-size: 12px; color: var(--muted); margin: 2px 0 8px; }
+.sd-rows { display: flex; flex-direction: column; gap: 6px; }
+.sd-row { display: grid; grid-template-columns: 90px 1fr; align-items: center; gap: 10px; }
+.sd-row .status { margin-left: 0; justify-self: start; font-size: 11px; padding: 1px 8px; }
+.tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); min-height: 32px; cursor: text; }
+.tags:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+.tags input { flex: 1; min-width: 90px; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; padding: 2px; }
+.tag { display: inline-flex; align-items: center; gap: 4px; background: var(--hover); border-radius: 4px; padding: 1px 4px 1px 7px; font-size: 12px; }
+.tag button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 2px; line-height: 1; }
+.tag button:hover { color: var(--err); }
+
 /* git status */
 #foot .git-row { gap: 8px; }
 #foot .git-branch { color: var(--fg); font-weight: 600; }
@@ -231,10 +248,24 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .status-review { background: #dbeafe; color: #1e40af; }
 .status-approved { background: #d1fae5; color: #065f46; }
 .status-stale { background: #fee2e2; color: #991b1b; }
+.status-archived { background: #e5e7eb; color: #4b5563; }
 :root[data-theme="dark"] .status-draft { background: #4a3a0a; color: #fcd34d; }
 :root[data-theme="dark"] .status-review { background: #172554; color: #93c5fd; }
 :root[data-theme="dark"] .status-approved { background: #053b2a; color: #6ee7b7; }
 :root[data-theme="dark"] .status-stale { background: #4c1414; color: #fca5a5; }
+:root[data-theme="dark"] .status-archived { background: #2a2f3a; color: #9ca3af; }
+.status-c0 { background: #ede9fe; color: #5b21b6; }
+.status-c1 { background: #fce7f3; color: #9d174d; }
+.status-c2 { background: #cffafe; color: #155e75; }
+.status-c3 { background: #ffedd5; color: #9a3412; }
+.status-c4 { background: #ecfccb; color: #3f6212; }
+.status-c5 { background: #e2e8f0; color: #334155; }
+:root[data-theme="dark"] .status-c0 { background: #2e1065; color: #c4b5fd; }
+:root[data-theme="dark"] .status-c1 { background: #500724; color: #f9a8d4; }
+:root[data-theme="dark"] .status-c2 { background: #083344; color: #67e8f9; }
+:root[data-theme="dark"] .status-c3 { background: #431407; color: #fdba74; }
+:root[data-theme="dark"] .status-c4 { background: #1a2e05; color: #bef264; }
+:root[data-theme="dark"] .status-c5 { background: #1e293b; color: #cbd5e1; }
 .lint-n { font-size: 10px; font-weight: 700; color: #b7791f; margin-left: auto; flex: none; }
 .status ~ .lint-n { margin-left: 6px; }
 #doc-status .status { margin-left: 0; }

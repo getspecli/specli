@@ -12,21 +12,41 @@ import (
 var configNames = []string{".specli.yml", ".specli.yaml"}
 
 // lintRules are the rule names that can be disabled in the config.
-var lintRules = []string{"placeholder", "empty-section", "broken-link", "missing-section"}
+var lintRules = []string{"placeholder", "empty-section", "broken-link", "missing-section", "unknown-status"}
 
 var defaultPlaceholders = []string{"TODO", "TBD", "FIXME", "XXX", "lorem ipsum"}
 
-// lintConfig is the lint section of .specli.yml:
+// userConfigPath is ~/.specli/config.yaml (%USERPROFILE%\\.specli\\config.yaml on
+// Windows); it holds personal defaults that every project inherits.
+func userConfigPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".specli", "config.yaml")
+}
+
+// lintConfig is the merged configuration. It is read from ~/.specli/config.yaml
+// and then from .specli.yml in the served folder (which wins):
 //
+//	statuses: [draft, review, approved]   # allowed "status:" values, other values are flagged
+//	status-aliases:                       # other wordings that get a built-in status colour
+//	  draft: [wip, entwurf]
+//	  approved: [done]
 //	lint:
 //	  disable: [empty-section]
-//	  placeholders: [TODO, TBD, "<fill in>"]
+//	  placeholders: [TODO, TBD, "<fill in>"]   # replaces the default words
+//	  extra-placeholders: [WIP, "??"]          # adds to the words
 //	  ignore: ["archive/**"]
 //	  require-sections:
 //	    "specs/**": [Goal, Acceptance Criteria]
 type lintConfig struct {
 	disabled     map[string]bool
+	words        []string
+	extraWords   []string
 	placeholders *regexp.Regexp
+	statuses     []string          // lower case; empty accepts any status
+	aliases      map[string]string // alias -> built-in status it looks like
 	ignore       []*regexp.Regexp
 	require      []requireRule
 }
@@ -37,8 +57,8 @@ type requireRule struct {
 }
 
 func defaultLintConfig() *lintConfig {
-	lc := &lintConfig{disabled: map[string]bool{}}
-	lc.placeholders = placeholderRe(defaultPlaceholders)
+	lc := &lintConfig{disabled: map[string]bool{}, words: defaultPlaceholders}
+	lc.placeholders = placeholderRe(lc.words)
 	return lc
 }
 
@@ -106,74 +126,152 @@ func findConfig(root string) string {
 	return ""
 }
 
-// loadLintConfig reads the project config; a missing file gives the defaults.
+// loadLintConfig reads the user config and then the project config on top of
+// it; missing files give the defaults. On an error the defaults are returned.
 func loadLintConfig(root string) (*lintConfig, error) {
-	p := findConfig(root)
-	if p == "" {
-		return defaultLintConfig(), nil
-	}
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return defaultLintConfig(), err
-	}
-	lc, err := parseLintConfig(string(b))
-	if err != nil {
-		return defaultLintConfig(), fmt.Errorf("%s: %w", filepath.Base(p), err)
+	lc := defaultLintConfig()
+	files := []string{userConfigPath(), findConfig(root)}
+	names := []string{".specli/config.yaml", ""}
+	for i, p := range files {
+		if p == "" {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return defaultLintConfig(), err
+		}
+		name := names[i]
+		if name == "" {
+			name = filepath.Base(p)
+		}
+		if err := applyLintConfig(lc, string(b)); err != nil {
+			return defaultLintConfig(), fmt.Errorf("%s: %w", name, err)
+		}
 	}
 	return lc, nil
 }
 
 func parseLintConfig(src string) (*lintConfig, error) {
-	tree, err := miniYAML(src)
-	if err != nil {
+	lc := defaultLintConfig()
+	if err := applyLintConfig(lc, src); err != nil {
 		return nil, err
 	}
-	lc := defaultLintConfig()
+	return lc, nil
+}
+
+// applyLintConfig layers one config file onto lc.
+func applyLintConfig(lc *lintConfig, src string) error {
+	tree, err := miniYAML(src)
+	if err != nil {
+		return err
+	}
 	for key, v := range tree {
-		if key != "lint" {
-			return nil, fmt.Errorf("unknown key %q (supported: lint)", key)
+		switch key {
+		case "statuses":
+			if err := applyStatuses(lc, v); err != nil {
+				return err
+			}
+			continue
+		case "status-aliases":
+			if err := applyAliases(lc, v); err != nil {
+				return err
+			}
+			continue
+		case "lint":
+		default:
+			return fmt.Errorf("unknown key %q (supported: statuses, status-aliases, lint)", key)
 		}
 		sec, ok := v.(map[string]any)
 		if !ok && v != nil {
-			return nil, fmt.Errorf("lint must be a mapping")
+			return fmt.Errorf("lint must be a mapping")
 		}
 		for k, val := range sec {
 			switch k {
 			case "disable":
 				for _, r := range asList(val) {
 					if !contains(lintRules, r) {
-						return nil, fmt.Errorf("lint.disable: unknown rule %q (rules: %s)", r, strings.Join(lintRules, ", "))
+						return fmt.Errorf("lint.disable: unknown rule %q (rules: %s)", r, strings.Join(lintRules, ", "))
 					}
 					lc.disabled[r] = true
 				}
 			case "placeholders":
-				lc.placeholders = placeholderRe(asList(val))
+				lc.words = asList(val)
+			case "extra-placeholders":
+				lc.extraWords = append(lc.extraWords, asList(val)...)
 			case "ignore":
 				for _, g := range asList(val) {
 					re, err := globRe(g)
 					if err != nil {
-						return nil, fmt.Errorf("lint.ignore: bad pattern %q", g)
+						return fmt.Errorf("lint.ignore: bad pattern %q", g)
 					}
 					lc.ignore = append(lc.ignore, re)
 				}
 			case "require-sections":
 				m, ok := val.(map[string]any)
 				if !ok && val != nil {
-					return nil, fmt.Errorf("lint.require-sections must map a path pattern to a list of headings")
+					return fmt.Errorf("lint.require-sections must map a path pattern to a list of headings")
 				}
 				for g, secs := range m {
 					re, err := globRe(g)
 					if err != nil {
-						return nil, fmt.Errorf("lint.require-sections: bad pattern %q", g)
+						return fmt.Errorf("lint.require-sections: bad pattern %q", g)
 					}
 					lc.require = append(lc.require, requireRule{re, asList(secs)})
 				}
 			default:
-				return nil, fmt.Errorf("unknown key lint.%s", k)
+				return fmt.Errorf("unknown key lint.%s", k)
 			}
 		}
 	}
-	return lc, nil
+	lc.placeholders = placeholderRe(append(append([]string{}, lc.words...), lc.extraWords...))
+	return nil
+}
+
+// builtinStatuses are the statuses that have a colour; aliases borrow it.
+var builtinStatuses = []string{"draft", "review", "approved", "stale", "archived"}
+
+// applyStatuses reads the list of allowed statuses.
+func applyStatuses(lc *lintConfig, v any) error {
+	if _, ok := v.(map[string]any); ok {
+		return fmt.Errorf("statuses must be a list; use status-aliases to colour other wordings")
+	}
+	lc.statuses = nil
+	for _, st := range asList(v) {
+		if st = strings.ToLower(strings.TrimSpace(st)); st != "" {
+			lc.statuses = append(lc.statuses, st)
+		}
+	}
+	return nil
+}
+
+// applyAliases reads "built-in status: [alias, ...]".
+func applyAliases(lc *lintConfig, v any) error {
+	m, ok := v.(map[string]any)
+	if !ok && v != nil {
+		return fmt.Errorf("status-aliases must map a status (%s) to a list of wordings", strings.Join(builtinStatuses, ", "))
+	}
+	lc.aliases = map[string]string{}
+	for k, val := range m {
+		k = strings.ToLower(strings.TrimSpace(k))
+		if !contains(builtinStatuses, k) {
+			return fmt.Errorf("status-aliases: unknown status %q (use %s)", k, strings.Join(builtinStatuses, ", "))
+		}
+		for _, a := range asList(val) {
+			if a = strings.ToLower(strings.TrimSpace(a)); a != "" {
+				lc.aliases[a] = k
+			}
+		}
+	}
+	return nil
+}
+
+// statusAllowed reports whether a status is configured, either directly or as an alias.
+func (lc *lintConfig) statusAllowed(st string) bool {
+	_, alias := lc.aliases[st]
+	return contains(lc.statuses, st) || alias
 }
 
 func asList(v any) []string {

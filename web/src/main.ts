@@ -22,7 +22,7 @@ type Mode = 'edit' | 'split' | 'preview';
 
 interface FileInfo { path: string; kind: Kind; size: number; mtime: string; status?: string; lint?: number }
 interface LintIssue { line: number; rule: string; message: string }
-interface Info { name: string; path: string; readonly: boolean; version: string; plantuml: { available: boolean; mode: string } }
+interface Info { name: string; path: string; readonly: boolean; version: string; settings?: boolean; statuses?: string[]; statusAliases?: Record<string, string>; plantuml: { available: boolean; mode: string } }
 interface UpdateInfo { current: string; latest?: string; available: boolean; url?: string; manager?: string }
 interface GitInfo { available: boolean; repo: boolean; branch?: string; upstream?: string; ahead: number; behind: number; changed: number; files?: Record<string, string> }
 interface Doc { path: string; kind: Kind; mtime: string; eol: 'lf' | 'crlf'; saved: string }
@@ -656,7 +656,14 @@ const gitLabels: Record<string, string> = { M: 'Modified', A: 'Added', D: 'Delet
 
 function statusChip(status: string): HTMLSpanElement {
   const s = document.createElement('span');
-  s.className = 'status status-' + status.replace(/[^a-z]/g, '');
+  // An alias looks like the built-in status it is configured for; other configured statuses get a palette colour
+  const like = info.statusAliases?.[status];
+  if (like) s.className = 'status status-' + like;
+  else {
+    s.className = 'status status-' + status.replace(/[^a-z]/g, '');
+    const i = (info.statuses ?? []).indexOf(status);
+    if (i >= 0 && !['draft', 'review', 'approved', 'stale', 'archived'].includes(status)) s.classList.add('status-c' + (i % 6));
+  }
   s.textContent = status;
   s.title = 'Status: ' + status;
   return s;
@@ -1482,12 +1489,125 @@ async function refreshGit() {
 }
 const refreshGitSoon = debounce(() => void refreshGit(), 400);
 
+interface SettingsData {
+  path: string; builtin: string[]; aliases: Record<string, string[]>; allowed: string[];
+  extraPlaceholders: string[]; defaultPlaceholders: string[]; error?: string;
+}
+
+// A list of words edited as removable chips; Enter, comma or leaving the field adds the typed word.
+function tagInput(host: HTMLElement, initial: string[], lower: boolean) {
+  const words: string[] = [];
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.placeholder = 'add…';
+  const render = () => {
+    host.replaceChildren(...words.map((w, i) => {
+      const t = document.createElement('span');
+      t.className = 'tag';
+      t.append(w);
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.textContent = '×';
+      x.title = 'Remove';
+      x.addEventListener('click', (e) => { e.stopPropagation(); words.splice(i, 1); render(); input.focus(); });
+      t.append(x);
+      return t;
+    }), input);
+  };
+  const add = () => {
+    for (let w of input.value.split(',')) {
+      w = w.trim();
+      if (lower) w = w.toLowerCase();
+      if (w && !words.includes(w)) words.push(w);
+    }
+    input.value = '';
+    render();
+  };
+  host.classList.add('tags');
+  host.addEventListener('click', () => input.focus());
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); e.stopPropagation(); add(); }
+    else if (e.key === 'Backspace' && !input.value && words.length) { words.pop(); render(); }
+  });
+  input.addEventListener('blur', add);
+  words.push(...initial);
+  render();
+  return { get: () => { add(); return [...words]; } };
+}
+
+const setDlg = {
+  dlg: $<HTMLDialogElement>('set-dlg'), path: $('set-path'), aliases: $('set-aliases'), allowed: $('set-allowed'),
+  extra: $('set-extra'), defaults: $('set-defaults'),
+  error: $('set-error'), ok: $('set-ok'), close: $('set-close'), save: $<HTMLButtonElement>('set-save'),
+  btn: $<HTMLButtonElement>('settings'),
+};
+let setFields: { aliases: Record<string, { get(): string[] }>; allowed: { get(): string[] }; extra: { get(): string[] } } | null = null;
+
+function renderSettings(d: SettingsData) {
+  setDlg.path.textContent = d.path;
+  setDlg.defaults.textContent = d.defaultPlaceholders.join(', ');
+  const aliases: Record<string, { get(): string[] }> = {};
+  setDlg.aliases.replaceChildren(...d.builtin.map((name) => {
+    const row = document.createElement('div');
+    row.className = 'sd-row';
+    row.append(statusChip(name));
+    const host = document.createElement('div');
+    row.append(host);
+    aliases[name] = tagInput(host, d.aliases[name] ?? [], true);
+    return row;
+  }));
+  setFields = {
+    aliases,
+    allowed: tagInput(setDlg.allowed, d.allowed, true),
+    extra: tagInput(setDlg.extra, d.extraPlaceholders, false),
+  };
+  setDlg.save.disabled = info.readonly;
+  setDlg.save.title = info.readonly ? 'specli is running read-only' : '';
+  for (const el of setDlg.dlg.querySelectorAll<HTMLInputElement>('.tags input')) el.disabled = info.readonly;
+}
+
+async function openSettings() {
+  setDlg.error.hidden = true;
+  setDlg.ok.hidden = true;
+  const r = await api<SettingsData>('/api/config');
+  if (!r.ok) { showBanner('Cannot open settings: ' + (r.data?.error ?? r.status), [], true); return; }
+  renderSettings(r.data);
+  setDlg.dlg.showModal();
+}
+
+async function saveSettings() {
+  if (!setFields || info.readonly) return;
+  setDlg.error.hidden = true;
+  setDlg.ok.hidden = true;
+  setDlg.save.disabled = true;
+  const aliases: Record<string, string[]> = {};
+  for (const [k, f] of Object.entries(setFields.aliases)) aliases[k] = f.get();
+  const r = await api<SettingsData>('/api/config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ aliases, allowed: setFields.allowed.get(), extraPlaceholders: setFields.extra.get() }),
+  });
+  setDlg.save.disabled = false;
+  if (!r.ok) { setDlg.error.textContent = r.data?.error ?? `Save failed (${r.status})`; setDlg.error.hidden = false; return; }
+  renderSettings(r.data);
+  setDlg.ok.textContent = 'Saved.';
+  setDlg.ok.hidden = false;
+  const i = await api<Info>('/api/info');
+  if (i.ok) info = i.data;
+  await refreshFiles();
+}
+
+setDlg.btn.addEventListener('click', () => void openSettings());
+setDlg.close.addEventListener('click', () => setDlg.dlg.close());
+setDlg.dlg.addEventListener('click', (e) => { if (e.target === setDlg.dlg) setDlg.dlg.close(); });
+$('set-form').addEventListener('submit', (e) => { e.preventDefault(); void saveSettings(); });
+
 async function boot() {
   const r = await api<Info>('/api/info');
   if (r.ok) info = r.data;
   document.title = `${info.name} – specli`;
   els.newBtn.hidden = info.readonly;
   els.save.hidden = info.readonly;
+  setDlg.btn.hidden = !info.settings;
   els.foot.innerHTML =
     `<div class="row"><span class="ver">specli ${esc(info.version)}</span>${info.readonly ? '<span class="chip">read-only</span>' : ''}</div>` +
     `<div class="path" title="${esc(info.path)}"><bdi>${esc(info.path)}</bdi></div>` +

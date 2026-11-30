@@ -53,6 +53,7 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/info", s.handleInfo)
 	mux.HandleFunc("/api/update", s.handleUpdate)
+	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/git", s.handleGit)
 	mux.HandleFunc("/api/git/commit", s.handleGitCommit)
 	mux.HandleFunc("/api/files", s.handleFiles)
@@ -152,13 +153,43 @@ func (s *Server) resolve(rel string) (string, error) {
 // ---- handlers ----
 
 func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
+	statuses, aliases := s.sc.statusConfig()
 	writeJSON(w, 200, map[string]any{
-		"name":     filepath.Base(s.root),
-		"path":     s.root,
-		"readonly": s.cfg.readonly,
-		"version":  version,
-		"plantuml": map[string]any{"available": s.pu.Available(), "mode": s.pu.mode},
+		"name":          filepath.Base(s.root),
+		"path":          s.root,
+		"readonly":      s.cfg.readonly,
+		"version":       version,
+		"settings":      isLoopback(s.cfg.host) && userConfigPath() != "",
+		"statuses":      statuses,
+		"statusAliases": aliases,
+		"plantuml":      map[string]any{"available": s.pu.Available(), "mode": s.pu.mode},
 	})
+}
+
+// writeFileAtomic writes next to the target and renames, creating the folder.
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".specli-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	_, err = tmp.Write(data)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(name, mode)
+	}
+	if err == nil {
+		err = os.Rename(name, path)
+	}
+	if err != nil {
+		os.Remove(name)
+	}
+	return err
 }
 
 func (s *Server) handleGit(w http.ResponseWriter, r *http.Request) {

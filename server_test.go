@@ -558,3 +558,47 @@ func TestLintAndStatus(t *testing.T) {
 		t.Errorf("issues:\n got %+v\nwant %+v", issues, want)
 	}
 }
+
+func TestSettingsAPI(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	cfgPath := filepath.Join(home, ".specli", "config.yaml")
+	write(t, home, ".specli/config.yaml", "lint:\n  disable: [empty-section]\n  require-sections:\n    \"specs/**\": [Goal]\n")
+	s, _ := newTestServer(t, nil)
+	json := map[string]string{"Content-Type": "application/json"}
+
+	if r := do(s, "GET", "/api/config", "", nil); r.code != 200 || !strings.Contains(r.body, `"builtin":["draft"`) {
+		t.Fatalf("get: %d %s", r.code, r.body)
+	}
+	body := `{"aliases":{"approved":["Done","freigegeben"],"draft":["wip"]},"allowed":[],"extraPlaceholders":["WIP","<fill in>"]}`
+	if r := do(s, "POST", "/api/config", body, json); r.code != 200 {
+		t.Fatalf("save: %d %s", r.code, r.body)
+	}
+	b, _ := os.ReadFile(cfgPath)
+	lc, err := parseLintConfig(string(b))
+	if err != nil {
+		t.Fatalf("saved file is invalid: %v\n%s", err, b)
+	}
+	if lc.aliases["done"] != "approved" || lc.aliases["wip"] != "draft" || !lc.disabled["empty-section"] || len(lc.require) != 1 || !lc.placeholders.MatchString("a <fill in> b") {
+		t.Errorf("round trip lost data:\n%s", b)
+	}
+	for _, bad := range []string{
+		`{"aliases":{"draft":["x"],"stale":["x"]}}`,
+		`{"aliases":{"draft":["review"]}}`,
+		`{"aliases":{"nope":["x"]}}`,
+	} {
+		if r := do(s, "POST", "/api/config", bad, json); r.code != 400 {
+			t.Errorf("%s: %d", bad, r.code)
+		}
+	}
+
+	ro, _ := newTestServer(t, func(c *config) { c.readonly = true })
+	if r := do(ro, "POST", "/api/config", body, json); r.code != 403 {
+		t.Errorf("readonly save: %d", r.code)
+	}
+	remote, _ := newTestServer(t, func(c *config) { c.host = "0.0.0.0"; c.readonly = true })
+	if r := do(remote, "GET", "/api/config", "", nil); r.code != 403 {
+		t.Errorf("remote read: %d", r.code)
+	}
+}

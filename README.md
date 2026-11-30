@@ -30,6 +30,24 @@ One self-contained binary, nothing else to install.
     require-sections:
       "specs/**": [Goal, Acceptance Criteria]
   ```
+- **User config:** `~/.specli/config.yaml` (Windows: `%USERPROFILE%\.specli\config.yaml`) takes the same keys and applies to every project; `.specli.yml` overrides it. Extra keys:
+
+  ```yaml
+  statuses: [draft, review, approved]   # allowed status values; others are flagged (rule unknown-status)
+  lint:
+    extra-placeholders: [WIP, "??"]     # added to the default placeholder words
+  ```
+
+  Other wordings can borrow the colour of a built-in status (`draft` yellow, `review` blue, `approved` green, `stale` red, `archived` grey) with `status-aliases`; aliases are also accepted by `statuses`:
+
+  ```yaml
+  status-aliases:
+    draft: [wip, entwurf]
+    review: [in-review]
+    approved: [done, freigegeben]
+    archived: [obsolete, abgelegt]
+  ```
+- **Settings in the UI:** the ⚙ button in the toolbar opens a form for `~/.specli/config.yaml`: add aliases to each built-in status, optionally list the allowed statuses, and add placeholder words (other keys in the file are kept, comments are not; not offered with a non-loopback `--host`, no saving in `--readonly`).
 - **CLI for CI and agents:** `specli lint [dir] [--format text|json|github]` exits 1 on findings.
 - **Live reload:** external edits (git pull, your IDE, an AI agent) show up within about 1.5 s.
 - **Safe saving:** writes are atomic, concurrent changes on disk are detected, CRLF line endings are preserved.

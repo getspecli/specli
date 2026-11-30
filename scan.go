@@ -73,7 +73,7 @@ type scanner struct {
 	mu          sync.Mutex
 	cache       map[detectKey]string
 	lintCache   map[detectKey]lintResult
-	lc          *lintConfig // from .specli.yml
+	lc          *lintConfig // from ~/.specli/config.yaml and .specli.yml
 	cfgStamp    string      // identifies the loaded config file version
 	cfgErr      error
 }
@@ -82,13 +82,16 @@ func newScanner(root string, includeData bool) *scanner {
 	return &scanner{root: root, includeData: includeData, cache: map[detectKey]string{}, lintCache: map[detectKey]lintResult{}, lc: defaultLintConfig()}
 }
 
-// refreshConfig reloads .specli.yml when it was added, changed or removed.
+// refreshConfig reloads ~/.specli/config.yaml and .specli.yml when one was added, changed or removed.
 // A broken config keeps the defaults; the error is available as sc.cfgErr.
 func (sc *scanner) refreshConfig() {
 	stamp := ""
-	if p := findConfig(sc.root); p != "" {
+	for _, p := range []string{userConfigPath(), findConfig(sc.root)} {
+		if p == "" {
+			continue
+		}
 		if st, err := os.Stat(p); err == nil {
-			stamp = p + "|" + mtimeString(st.ModTime()) + "|" + strconv.FormatInt(st.Size(), 10)
+			stamp += p + "|" + mtimeString(st.ModTime()) + "|" + strconv.FormatInt(st.Size(), 10) + ";"
 		}
 	}
 	sc.mu.Lock()
@@ -164,6 +167,9 @@ func (sc *scanner) lint(full, rel string, info fs.FileInfo) (string, []Issue) {
 	issues := append([]Issue{}, res.issues...)
 	if !lc.disabled["broken-link"] {
 		issues = append(issues, brokenLinks(sc.root, rel, res.links)...)
+	}
+	if len(lc.statuses) > 0 && res.status != "" && !lc.statusAllowed(res.status) {
+		issues = append(issues, Issue{res.statusLine, "unknown-status", "Unknown status: " + res.status + " (allowed: " + strings.Join(lc.statuses, ", ") + ")"})
 	}
 	for _, rule := range lc.require {
 		if !rule.glob.MatchString(filepath.ToSlash(rel)) {
@@ -334,4 +340,17 @@ func (s *Server) watch(ctx context.Context) {
 		}
 		prev = cur
 	}
+}
+
+// statusConfig returns the configured statuses and the aliases of the
+// built-in statuses for the UI.
+func (sc *scanner) statusConfig() ([]string, map[string]string) {
+	sc.refreshConfig()
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	al := map[string]string{}
+	for k, v := range sc.lc.aliases {
+		al[k] = v
+	}
+	return append([]string{}, sc.lc.statuses...), al
 }
