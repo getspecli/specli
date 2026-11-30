@@ -17,6 +17,7 @@
       <input id="filter" type="search" placeholder="Filter files / search text (Ctrl+K)" autocomplete="off" />
       <nav id="tree"></nav>
       <div id="foot"></div>
+      <button id="settings" title="Settings" hidden>⚙</button>
       <div id="resizer" role="separator" aria-orientation="vertical" title="Drag to resize (double-click to reset)"></div>
     </aside>
     <main>
@@ -26,7 +27,6 @@
         <span id="doc-status"></span>
         <button id="lint" title="Lint issues" hidden>⚠</button>
         <span class="spacer"></span>
-        <button id="settings" title="Settings" hidden>⚙</button>
         <button id="theme" title="Theme: auto (click to change)">◐</button>
         <div class="seg" id="modes">
           <button data-mode="edit">Editor</button>
@@ -99,7 +99,7 @@
   <dialog id="set-dlg" aria-labelledby="set-title">
     <form method="dialog" id="set-form" autocomplete="off">
       <h2 id="set-title">Settings</h2>
-      <p class="nd-path">Stored in <code id="set-path"></code> and used for every project. Comments in that file are not kept.</p>
+      <p class="nd-path">Stored in <code id="set-path"></code> and used for every project.</p>
       <section class="sd-sec">
         <h3>Status aliases</h3>
         <p class="sd-hint">Other wordings that get the colour of a built-in status. Type a word and press Enter.</p>

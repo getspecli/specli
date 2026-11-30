@@ -1612,6 +1612,7 @@ async function boot() {
     `<div class="row"><span class="ver">specli ${esc(info.version)}</span>${info.readonly ? '<span class="chip">read-only</span>' : ''}</div>` +
     `<div class="path" title="${esc(info.path)}"><bdi>${esc(info.path)}</bdi></div>` +
     `<div class="row"><span class="k">PlantUML</span><span>${info.plantuml.available ? esc(info.plantuml.mode) : 'built-in'}</span></div>`;
+  els.foot.querySelector('.row')!.append(setDlg.btn);
   els.foot.append(gitRow);
   void refreshGit();
   // .git is not watched, so commits/checkouts are picked up by polling and on focus.

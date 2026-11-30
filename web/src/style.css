@@ -53,6 +53,7 @@ button.primary:disabled { opacity: .45; cursor: default; }
 .active .badge { background: var(--accent); color: var(--accent-fg); }
 #foot { display: flex; flex-direction: column; gap: 3px; padding: 9px 12px 10px; background: var(--foot-bg); border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; line-height: 1.4; }
 #foot .row { display: flex; align-items: center; gap: 6px; }
+#foot .row #settings { margin-left: auto; padding: 0 6px; line-height: 1.4; }
 #foot .ver { color: var(--fg); font-weight: 600; letter-spacing: .02em; }
 #foot .k { opacity: .75; }
 #foot .k::after { content: ":"; }
