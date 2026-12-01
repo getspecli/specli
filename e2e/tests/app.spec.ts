@@ -349,3 +349,159 @@ test('settings form: an alias gives a status the colour of a built-in one', asyn
   await dlg.getByRole('button', { name: 'Close' }).click();
   await page.request.post('/api/delete', { data: { path } });
 });
+
+test('lists spec tool folders (.kiro), shows task progress and the diff of a changed file', async ({ page, request }) => {
+  const g = await (await request.get('/api/git')).json();
+  const tasks = '.kiro/specs/login/tasks.md';
+  const reqs = '.kiro/specs/login/requirements.md';
+  const put = (path: string, content: string) => request.put('/api/file?path=' + path, { data: { content, baseMtime: '', eol: 'lf' } });
+  await put(tasks, '# Tasks\n\n- [x] 1. Model\n- [ ] 2. API\n  - [x] 2.1 Route\n  - [ ] 2.2 Tests\n');
+  await put(reqs, '# Requirements\n\nThe user can log in.\n');
+  await page.goto('/');
+
+  // the hidden folder is listed and the folder summary adds up the progress of its files
+  const folder = page.locator('#tree details > summary', { hasText: '.kiro' });
+  await expect(folder).toBeVisible();
+  await expect(folder.locator('.tasks')).toHaveText('2/4');
+
+  // per-file chip, the toolbar chip, and the tasks: filters
+  await page.goto('/#/' + tasks);
+  const link = page.locator(`#tree a.file[data-path="${tasks}"]`);
+  await expect(link.locator('.tasks')).toHaveText('2/4');
+  await expect(page.locator('#doc-status .tasks')).toHaveText('2/4');
+  await page.locator('#filter').fill('tasks:open');
+  await expect(link).toHaveCount(1);
+  await page.locator('#filter').fill('tasks:done');
+  await expect(link).toHaveCount(0);
+  await page.locator('#filter').fill('');
+
+  // the changes since HEAD (an untracked file shows as all added)
+  if (g.repo) {
+    const btn = page.locator('#diff');
+    await expect(btn).toBeVisible();
+    await btn.click();
+    await expect(page.locator('#diff-dlg')).toBeVisible();
+    await expect(page.locator('#diff-path')).toHaveText(tasks);
+    await expect(page.locator('#diff-stat .df-add-n')).toHaveText('+6');
+    await expect(page.locator('#diff-body .df-add')).toHaveCount(6);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#diff-dlg')).toBeHidden();
+
+    // the same diff from the changes dialog
+    await page.locator('#foot .git-row').click();
+    await page.locator(`.gd-row:has(.gd-path:text-is("${reqs}")) a:text-is("diff")`).click();
+    await expect(page.locator('#diff-path')).toHaveText(reqs);
+    await expect(page.locator('#diff-body')).toContainText('The user can log in.');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+  }
+
+  await request.post('/api/delete', { data: { path: tasks } });
+  await request.post('/api/delete', { data: { path: reqs } });
+});
+
+test('outline, word count and folding sections of a Markdown file', async ({ page, request }) => {
+  const path = 'longdoc.md';
+  const content = '---\nstatus: draft\n---\n# Long doc\n\nIntro with five words.\n\n## First\n\nOne two three.\n\n### Detail\n\nFour five six seven.\n\n## Second\n\nEight nine.\n\n```\ncode is not counted\n```\n';
+  await request.put('/api/file?path=' + path, { data: { content, baseMtime: '', eol: 'lf' } });
+  await page.goto('/#/' + path);
+
+  // 2 + 4 (title, intro) + 1 + 3 (First) + 1 + 4 (Detail) + 1 + 2 (Second) = 18 words, code excluded
+  await expect(page.locator('#doc-words')).toContainText('18 words');
+  await page.locator('#filter').fill('words:>10');
+  await expect(page.locator(`#tree a.file[data-path="${path}"]`)).toHaveCount(1);
+  await page.locator('#filter').fill('words:<10');
+  await expect(page.locator(`#tree a.file[data-path="${path}"]`)).toHaveCount(0);
+  await page.locator('#filter').fill('');
+
+  // the outline lists the sections with their length (a section includes its subsections)
+  await page.locator('#outline').click();
+  const rows = page.locator('#outline-panel .ol-row');
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(1).locator('.ol-words')).toHaveText('9'); // First: 1 + 3 + 1 + 4
+  await expect(rows.nth(2).locator('.ol-words')).toHaveText('5'); // Detail
+
+  // folding: one section, then all, then back
+  const first = page.locator('.md > h2', { hasText: 'First' });
+  await first.hover();
+  await first.locator('.fold-btn').click();
+  await expect(page.locator('.md > .fold-hidden')).toHaveCount(3); // its paragraph, the Detail heading and the Detail paragraph
+  await expect(page.locator('.md > h2', { hasText: 'Second' })).toBeVisible();
+  await page.locator('#outline-panel').getByRole('button', { name: 'Expand all' }).click();
+  await expect(page.locator('.md > .fold-hidden')).toHaveCount(0);
+  await page.locator('#outline-panel').getByRole('button', { name: 'Collapse all' }).click();
+  await expect(page.locator('.md > h2.folded')).toHaveCount(2);
+  await expect(page.locator('.md > p', { hasText: 'Eight nine' })).toBeHidden();
+
+  // the folds survive a re-render of the preview
+  await page.locator('#editor .cm-content').click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('\nMore words.');
+  await expect(page.locator('#doc-words')).toContainText('20 words');
+  await expect(page.locator('.md > h2.folded')).toHaveCount(2);
+  await page.request.post('/api/delete', { data: { path } });
+});
+
+test('OpenAPI documents split into several files render completely and follow edits of the fragments', async ({ page, request }) => {
+  const put = (p: string, content: string) => request.put('/api/file?path=' + p, { data: { content, baseMtime: '', eol: 'lf' } });
+  const base = 'splitapi';
+  await put(`${base}/openapi.yaml`, [
+    'openapi: 3.0.3', 'info: {title: Split, version: "1"}', 'paths:', '  /pets:', '    $ref: ./paths/pets.yaml',
+    'components:', '  schemas:', '    Local:', '      type: object', '    Missing:', '      $ref: ./nope.yaml', '    Remote:', '      $ref: https://example.com/x.yaml', '',
+  ].join('\n'));
+  await put(`${base}/paths/pets.yaml`, [
+    'get:', '  summary: List pets', '  responses:', "    '200':", '      description: ok', '      content:', '        application/json:', '          schema:',
+    '            type: array', '            items:', "              $ref: '../schemas/pet.yaml#/Pet'", '',
+  ].join('\n'));
+  await put(`${base}/schemas/pet.yaml`, 'Pet:\n  type: object\n  properties:\n    name:\n      type: string\n    parent:\n      $ref: "#/Pet"\n    kids:\n      type: array\n      items:\n        $ref: ./node.yaml\n');
+  await put(`${base}/schemas/node.yaml`, 'type: object\nproperties:\n  next:\n    $ref: ./node.yaml\n');
+
+  await page.goto(`/#/${base}/openapi.yaml`);
+  // the path from the other file is there, a recursive model does not hang the page
+  await expect(page.locator('.swagger-ui .opblock-summary-path', { hasText: '/pets' })).toBeVisible();
+  await expect(page.locator('.swagger-ui .opblock-summary-description', { hasText: 'List pets' })).toBeVisible();
+  // problems are reported, the rest still renders
+  await expect(page.locator('#pv-error')).toContainText('Unresolved references');
+  await expect(page.locator('#pv-error')).toContainText('nope.yaml');
+  await expect(page.locator('#pv-error')).toContainText('example.com');
+  // the fragments are listed so they can be opened and edited
+  await expect(page.locator(`#tree a.file[data-path="${base}/paths/pets.yaml"] .badge`)).toHaveText('DAT');
+  await expect(page.locator(`#tree a.file[data-path="${base}/schemas/pet.yaml"]`)).toHaveCount(1);
+
+  // editing a fragment updates the open document
+  await put(`${base}/paths/pets.yaml`, 'get:\n  summary: List all pets\n  responses:\n    "200":\n      description: ok\n');
+  await expect(page.locator('.swagger-ui .opblock-summary-description', { hasText: 'List all pets' })).toBeVisible({ timeout: 15000 });
+
+  for (const f of ['openapi.yaml', 'paths/pets.yaml', 'schemas/pet.yaml', 'schemas/node.yaml']) await request.post('/api/delete', { data: { path: `${base}/${f}` } });
+});
+
+test('agent context files (AGENTS.md, steering) are pinned as the context group', async ({ page, request }) => {
+  const put = (p: string, content: string) => request.put('/api/file?path=' + p, { data: { content, baseMtime: '', eol: 'lf' } });
+  await put('AGENTS.md', '# Agents\n\nAlways run the tests.\n');
+  await put('.kiro/steering/tech.md', '# Tech\n\nGo and TypeScript.\n');
+  await put('.kiro/specs/login/requirements.md', '# Login\n\nThe user can log in.\n');
+  await page.goto('/');
+
+  const group = page.locator('#tree details.group[data-group="context"]');
+  await expect(group).toBeVisible();
+  await expect(group.locator('summary')).toContainText('Context');
+  await expect(group.locator('a.file')).toHaveCount(2);
+  await expect(group.locator('a.file[data-path="AGENTS.md"]')).toHaveCount(1);
+  // pinned, so not repeated in the tree; the feature spec stays in its folder
+  await expect(page.locator('#tree a.file[data-path="AGENTS.md"]')).toHaveCount(1);
+  await expect(page.locator('#tree details[data-dir=".kiro"] a.file[data-path=".kiro/specs/login/requirements.md"]')).toHaveCount(1);
+  await expect(page.locator('#tree details[data-dir=".kiro"] a.file[data-path=".kiro/steering/tech.md"]')).toHaveCount(0);
+
+  // the toolbar names the group; clicking it lists the group
+  await group.locator('a.file[data-path="AGENTS.md"]').click();
+  await expect(page.locator('#title')).toHaveText('AGENTS.md');
+  await expect(page.locator('#doc-status .group-chip')).toHaveText('context');
+  await page.locator('#doc-status .group-chip').click();
+  await expect(page.locator('#filter')).toHaveValue('group:context');
+  await expect(page.locator('#tree a.file')).toHaveCount(2);
+  await page.locator('#filter').fill('group:adr');
+  await expect(page.locator('#tree a.file')).toHaveCount(0);
+  await page.locator('#filter').fill('');
+
+  for (const p of ['AGENTS.md', '.kiro/steering/tech.md', '.kiro/specs/login/requirements.md']) await request.post('/api/delete', { data: { path: p } });
+});

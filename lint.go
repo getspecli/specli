@@ -23,6 +23,8 @@ var (
 	lintCodeRe    = regexp.MustCompile("`[^`\n]*`")
 	lintLinkRe    = regexp.MustCompile(`!?\[[^\]]*\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)`)
 	lintSchemeRe  = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
+	// GitHub task list item: "- [ ] text", "* [x] text", "1. [X] text"
+	lintTaskRe = regexp.MustCompile(`^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[([ xX])\](?:[ \t]|$)`)
 )
 
 type linkRef struct {
@@ -38,7 +40,18 @@ type lintResult struct {
 	issues     []Issue
 	links      []linkRef
 	headings   []string // lower case titles, for the required sections check
+	tasks      taskCount
+	words      int // words of the prose (front matter and code blocks excluded)
 }
+
+// docStats is what the file list shows besides status and lint issues.
+type docStats struct {
+	tasks taskCount
+	words int
+}
+
+// taskCount is the progress of the "- [ ]" / "- [x]" task list items of a file.
+type taskCount struct{ done, total int }
 
 // lintMarkdown analyses the text of one Markdown file.
 // placeholders may be nil to skip the placeholder rule.
@@ -80,6 +93,7 @@ func lintMarkdown(text string, placeholders *regexp.Regexp) lintResult {
 			continue
 		}
 		if m := lintHeadingRe.FindStringSubmatch(ln); m != nil {
+			res.words += len(strings.Fields(m[2]))
 			heads = append(heads, heading{line: n, level: len(m[1]), title: m[2]})
 			res.headings = append(res.headings, strings.ToLower(strings.TrimSpace(m[2])))
 			continue
@@ -89,6 +103,13 @@ func lintMarkdown(text string, placeholders *regexp.Regexp) lintResult {
 		}
 		if len(heads) > 0 {
 			heads[len(heads)-1].content = true
+		}
+		res.words += len(strings.Fields(ln))
+		if m := lintTaskRe.FindStringSubmatch(ln); m != nil {
+			res.tasks.total++
+			if m[1] != " " {
+				res.tasks.done++
+			}
 		}
 		plain := lintCodeRe.ReplaceAllString(ln, "")
 		if placeholders != nil {

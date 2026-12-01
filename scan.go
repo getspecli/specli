@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -25,6 +26,12 @@ type FileInfo struct {
 
 	Status string `json:"status,omitempty"` // Markdown front matter "status", lower case
 	Lint   int    `json:"lint,omitempty"`   // number of lint issues (Markdown only)
+
+	Tasks     int    `json:"tasks,omitempty"`     // "- [ ]" / "- [x]" task list items (Markdown only)
+	TasksDone int    `json:"tasksDone,omitempty"` // how many of them are ticked
+	Group     string `json:"group,omitempty"`     // name of the configured group the file belongs to (default group: context)
+
+	Words int `json:"words,omitempty"` // words of the prose (Markdown only; front matter and code blocks excluded)
 }
 
 var (
@@ -32,6 +39,8 @@ var (
 	openapiRe  = regexp.MustCompile(`(?m)(?:^|[{,])\s*"?(?:openapi|swagger)"?\s*:`)
 	asyncapiRe = regexp.MustCompile(`(?m)(?:^|[{,])\s*"?asyncapi"?\s*:`)
 	errTooMany = errors.New("too many files")
+	// "$ref: ./schemas/pet.yaml#/Pet" or "\"$ref\": \"pet.json\"": captures the file part
+	refRe = regexp.MustCompile(`\$ref"?\s*:\s*["']?([^"'\s#},]+)`)
 )
 
 const (
@@ -57,8 +66,25 @@ func kindByExt(name string) string {
 	return ""
 }
 
-func skipDir(name string) bool {
-	return strings.HasPrefix(name, ".") || name == "node_modules"
+// Hidden folders are skipped, except the ones spec and agent tools keep their files in
+// (.kiro, .specify, .claude, .cursor, .github). --include-hidden lists every hidden folder.
+// Version control data, dependencies and tool caches are never listed.
+var (
+	specHiddenDirs = map[string]bool{".kiro": true, ".specify": true, ".claude": true, ".cursor": true, ".github": true}
+	neverDirs      = map[string]bool{
+		"node_modules": true, ".git": true, ".hg": true, ".svn": true, ".idea": true, ".vscode": true,
+		".venv": true, ".cache": true, ".next": true, ".gradle": true, ".terraform": true,
+	}
+)
+
+func skipDir(name string, includeHidden bool) bool {
+	if neverDirs[name] {
+		return true
+	}
+	if !strings.HasPrefix(name, ".") {
+		return false
+	}
+	return !includeHidden && !specHiddenDirs[name]
 }
 
 type detectKey struct {
@@ -68,18 +94,20 @@ type detectKey struct {
 }
 
 type scanner struct {
-	root        string
-	includeData bool
-	mu          sync.Mutex
-	cache       map[detectKey]string
-	lintCache   map[detectKey]lintResult
-	lc          *lintConfig // from ~/.specli/config.yaml and .specli.yml
-	cfgStamp    string      // identifies the loaded config file version
-	cfgErr      error
+	root          string
+	includeData   bool
+	includeHidden bool
+	mu            sync.Mutex
+	cache         map[detectKey]string
+	lintCache     map[detectKey]lintResult
+	refCache      map[detectKey][]string // file targets of $refs, per file version
+	lc            *lintConfig            // from ~/.specli/config.yaml and .specli.yml
+	cfgStamp      string                 // identifies the loaded config file version
+	cfgErr        error
 }
 
 func newScanner(root string, includeData bool) *scanner {
-	return &scanner{root: root, includeData: includeData, cache: map[detectKey]string{}, lintCache: map[detectKey]lintResult{}, lc: defaultLintConfig()}
+	return &scanner{root: root, includeData: includeData, cache: map[detectKey]string{}, lintCache: map[detectKey]lintResult{}, refCache: map[detectKey][]string{}, lc: defaultLintConfig()}
 }
 
 // refreshConfig reloads ~/.specli/config.yaml and .specli.yml when one was added, changed or removed.
@@ -140,14 +168,14 @@ func (sc *scanner) detect(full string, info fs.FileInfo) string {
 
 // lint analyses a Markdown file; the content analysis is cached per file
 // version, link targets are re-checked on every call because other files change.
-func (sc *scanner) lint(full, rel string, info fs.FileInfo) (string, []Issue) {
+func (sc *scanner) lint(full, rel string, info fs.FileInfo) (string, []Issue, docStats) {
 	key := detectKey{full, info.ModTime().UnixNano(), info.Size()}
 	sc.mu.Lock()
 	res, ok := sc.lintCache[key]
 	lc := sc.lc
 	sc.mu.Unlock()
 	if lc.ignored(rel) {
-		return res.status, nil
+		return res.status, nil, docStats{res.tasks, res.words}
 	}
 	if !ok {
 		if info.Size() <= maxFileSize {
@@ -189,12 +217,79 @@ func (sc *scanner) lint(full, rel string, info fs.FileInfo) (string, []Issue) {
 	}
 	issues = kept
 	sort.SliceStable(issues, func(i, j int) bool { return issues[i].Line < issues[j].Line })
-	return res.status, issues
+	return res.status, issues, docStats{res.tasks, res.words}
+}
+
+// fileRefs returns the relative file targets of the $refs in a YAML/JSON file
+// (without the #fragment), cached per file version.
+func (sc *scanner) fileRefs(full string, info fs.FileInfo) []string {
+	key := detectKey{full, info.ModTime().UnixNano(), info.Size()}
+	sc.mu.Lock()
+	refs, ok := sc.refCache[key]
+	sc.mu.Unlock()
+	if ok {
+		return refs
+	}
+	if info.Size() <= maxFileSize {
+		if b, err := os.ReadFile(full); err == nil {
+			for _, m := range refRe.FindAllSubmatch(b, -1) {
+				t := string(m[1])
+				if t == "" || strings.HasPrefix(t, "/") || strings.Contains(t, "://") {
+					continue
+				}
+				refs = append(refs, t)
+			}
+		}
+	}
+	sc.mu.Lock()
+	if len(sc.refCache) > 5000 {
+		sc.refCache = map[detectKey][]string{}
+	}
+	sc.refCache[key] = refs
+	sc.mu.Unlock()
+	return refs
+}
+
+// addFragments lists the YAML/JSON files that OpenAPI/AsyncAPI documents (and the
+// fragments themselves) refer to with a relative $ref, so split specs can be browsed
+// and edited. They are listed as kind "data", like with --include-data.
+func (sc *scanner) addFragments(out []FileInfo, infos map[string]fs.FileInfo, lc *lintConfig) []FileInfo {
+	listed := map[string]bool{}
+	var queue []string
+	for _, f := range out {
+		listed[f.Path] = true
+		if f.Kind == "openapi" || f.Kind == "asyncapi" {
+			queue = append(queue, f.Path)
+		}
+	}
+	for len(queue) > 0 {
+		p := queue[0]
+		queue = queue[1:]
+		info, ok := infos[p]
+		if !ok {
+			continue
+		}
+		for _, t := range sc.fileRefs(filepath.Join(sc.root, filepath.FromSlash(p)), info) {
+			q := path.Join(path.Dir(p), unescapeLink(t))
+			fi, ok := infos[q]
+			if !ok || listed[q] || q == ".." || strings.HasPrefix(q, "../") {
+				continue
+			}
+			listed[q] = true
+			out = append(out, FileInfo{Path: q, Kind: "data", Size: fi.Size(), Mtime: mtimeString(fi.ModTime()), Group: lc.groupOf(q)})
+			queue = append(queue, q)
+		}
+	}
+	return out
 }
 
 func (sc *scanner) scan() ([]FileInfo, error) {
 	sc.refreshConfig()
+	sc.mu.Lock()
+	lc := sc.lc
+	sc.mu.Unlock()
 	var out []FileInfo
+	infos := map[string]fs.FileInfo{} // every YAML/JSON file, to find the referenced fragments
 	err := filepath.WalkDir(sc.root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if d != nil && d.IsDir() {
@@ -203,7 +298,7 @@ func (sc *scanner) scan() ([]FileInfo, error) {
 			return nil
 		}
 		if d.IsDir() {
-			if p != sc.root && skipDir(d.Name()) {
+			if p != sc.root && skipDir(d.Name(), sc.includeHidden) {
 				return fs.SkipDir
 			}
 			return nil
@@ -221,12 +316,15 @@ func (sc *scanner) scan() ([]FileInfo, error) {
 		}
 		if kind == "data" {
 			kind = sc.detect(p, info)
-			if kind == "data" && !sc.includeData {
-				return nil
-			}
 		}
 		rel, err := filepath.Rel(sc.root, p)
 		if err != nil {
+			return nil
+		}
+		if kind == "data" || kind == "openapi" || kind == "asyncapi" {
+			infos[filepath.ToSlash(rel)] = info
+		}
+		if kind == "data" && !sc.includeData {
 			return nil
 		}
 		fi := FileInfo{
@@ -234,11 +332,14 @@ func (sc *scanner) scan() ([]FileInfo, error) {
 			Kind:  kind,
 			Size:  info.Size(),
 			Mtime: mtimeString(info.ModTime()),
+			Group: lc.groupOf(rel),
 		}
 		if kind == "markdown" {
 			var issues []Issue
-			fi.Status, issues = sc.lint(p, rel, info)
+			var st docStats
+			fi.Status, issues, st = sc.lint(p, rel, info)
 			fi.Lint = len(issues)
+			fi.Tasks, fi.TasksDone, fi.Words = st.tasks.total, st.tasks.done, st.words
 		}
 		out = append(out, fi)
 		if len(out) >= maxFiles {
@@ -248,6 +349,9 @@ func (sc *scanner) scan() ([]FileInfo, error) {
 	})
 	if err != nil && !errors.Is(err, errTooMany) {
 		return nil, err
+	}
+	if !sc.includeData {
+		out = sc.addFragments(out, infos, lc)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, nil

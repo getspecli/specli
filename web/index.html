@@ -25,7 +25,10 @@
         <span id="title">No file selected</span>
         <span id="dirty" title="Unsaved changes" hidden>●</span>
         <span id="doc-status"></span>
+        <span id="doc-words" hidden></span>
         <button id="lint" title="Lint issues" hidden>⚠</button>
+        <button id="diff" title="Show the changes against the last commit" hidden>± Diff</button>
+        <button id="outline" title="Outline with the length of each section" hidden>☰ Outline</button>
         <span class="spacer"></span>
         <button id="theme" title="Theme: auto (click to change)">◐</button>
         <div class="seg" id="modes">
@@ -37,6 +40,7 @@
       </header>
       <div id="banner" hidden></div>
       <div id="lint-panel" hidden></div>
+      <div id="outline-panel" hidden></div>
       <div id="panes" class="mode-split" hidden>
         <div id="editor"></div>
         <div id="preview"><div id="pv-error" hidden></div><div id="pv-body"></div></div>
@@ -95,6 +99,17 @@
         <button type="submit" class="primary" id="git-commit">Commit</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="diff-dlg" aria-labelledby="diff-title">
+    <div id="diff-form">
+      <h2 id="diff-title"><span id="diff-path"></span> <span id="diff-stat"></span></h2>
+      <p class="nd-path" id="diff-sub" hidden></p>
+      <div id="diff-body"></div>
+      <div class="nd-actions">
+        <a id="diff-open" class="gd-open" hidden>Open file</a>
+        <button type="button" id="diff-close">Close</button>
+      </div>
+    </div>
   </dialog>
   <dialog id="set-dlg" aria-labelledby="set-title">
     <form method="dialog" id="set-form" autocomplete="off">

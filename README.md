@@ -33,6 +33,9 @@ One self-contained binary, nothing else to install.
     ignore: ["archive/**"]
     require-sections:
       "specs/**": [Goal, Acceptance Criteria]
+  groups:                              # pinned sections in the sidebar, first match wins
+    context: ["AGENTS.md", "docs/rules/**"]   # replaces the built-in list of that name (an empty list removes it)
+    adr: ["decisions/**"]
   ```
 - **User config:** `~/.specli/config.yaml` (Windows: `%USERPROFILE%\.specli\config.yaml`) takes the same keys and applies to every project; `.specli.yml` overrides it. Extra keys:
 
@@ -52,13 +55,18 @@ One self-contained binary, nothing else to install.
     archived: [obsolete, abgelegt]
   ```
 - **Settings in the UI:** the ⚙ button in the toolbar opens a form for `~/.specli/config.yaml`: add aliases to each built-in status, optionally list the allowed statuses, and add placeholder words (other keys in the file are kept, comments are not; not offered with a non-loopback `--host`, no saving in `--readonly`).
+- **Task progress:** `- [ ]` / `- [x]` task lists (the `tasks.md` of Kiro or spec-kit) show a `3/7` chip per file, summed up on every folder and in the toolbar. Filter with `tasks:` (all), `tasks:open` or `tasks:done`.
+- **Context vs. specs:** files that agent tools read for every task (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, a `constitution.md`, `.kiro/steering`, `.specify/memory`, `.claude`, `.cursor`, `.github/copilot-instructions.md`) are pinned in a **Context** section above the tree and marked in the toolbar, so they are not mixed up with the specs of a feature. Define your own groups, or replace the built-in list, in `.specli.yml` (see below); filter with `group:context`.
+- **Outline and length:** Markdown files show their word count and reading time in the toolbar. The `☰ Outline` button lists the headings with the length of each section (subsections included) and jumps to them. In the preview every heading from `##` down can be folded (hover for the arrow); the outline has Collapse all / Expand all, and the folds survive edits. Filter long or short files with `words:>500` / `words:<100`.
+- **Split API specs:** OpenAPI and AsyncAPI documents may `$ref` other files (`./paths/pets.yaml`, `schemas/pet.yaml#/Pet`). They are resolved in the browser, recursive models work, and the referenced files are listed in the sidebar (as DAT, editable) and re-render the document when they change. Unresolvable and remote (`http(s)`) references are reported in the preview bar and never fetched.
+- **Diff:** a changed file gets a `± Diff` button in the toolbar (and a `diff` link in the changes dialog) that shows what changed against the last commit, with the changed words highlighted. New files show as all added.
 - **CLI for CI and agents:** `specli lint [dir] [--format text|json|github]` exits 1 on findings.
 - **Live reload:** external edits (git pull, your IDE, an AI agent) show up within about 1.5 s.
 - **Safe saving:** writes are atomic, concurrent changes on disk are detected, CRLF line endings are preserved.
 - **Local only:** binds to `127.0.0.1`, paths are confined to the served directory, and diagrams are rendered in the
   browser so their text never leaves your machine. A non-loopback `--host` forces `--readonly`.
 - YAML/JSON files are listed only if they contain a top-level `openapi:`, `swagger:` or `asyncapi:` key, unless `--include-data`.
-  Hidden folders and `node_modules` are skipped.
+  Hidden folders are skipped, except `.kiro`, `.specify`, `.claude`, `.cursor` and `.github` (where Kiro, spec-kit and other agent tools keep their files); `--include-hidden` lists all of them. `.git`, `node_modules` and tool caches such as `.venv` are never listed.
 
 ## Install
 
@@ -104,6 +112,7 @@ specli [directory] [options]
 | `--no-open` | Do not open the browser |
 | `--readonly` | Disable saving and creating files |
 | `--include-data` | Also list non-API `.yaml`/`.yml`/`.json` files (editor only) |
+| `--include-hidden` | Also list files in hidden folders (`.kiro` and `.specify` are always listed; never `.git`, `node_modules`, caches) (`SPECLI_INCLUDE_HIDDEN=1`) |
 | `--plantuml-server URL` | Render PlantUML on a server (e.g. Kroki) instead of the built-in engine. Env: `SPECLI_PLANTUML_SERVER` |
 | `--plantuml-jar PATH` | Render PlantUML with `java -jar PATH`. Env: `SPECLI_PLANTUML_JAR` |
 | `--no-git` | Do not run the system `git` (status in the footer, changes/commit dialog) (`SPECLI_NO_GIT=1`) |

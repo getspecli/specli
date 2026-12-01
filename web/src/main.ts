@@ -13,6 +13,8 @@ import DOMPurify from 'dompurify';
 import { load as loadYaml } from 'js-yaml';
 import { detectDelimiter, parseCsv } from './csv';
 import { renderAsyncApi } from './asyncapi';
+import { bundleRefs } from './refs';
+import { analyze, readMinutes, type Heading } from './outline';
 import { renderMermaid, renderPlantumlInBrowser, type DiagramResult } from './diagrams';
 
 // ---------- types & state ----------
@@ -20,7 +22,7 @@ import { renderMermaid, renderPlantumlInBrowser, type DiagramResult } from './di
 type Kind = 'markdown' | 'plantuml' | 'mermaid' | 'csv' | 'openapi' | 'asyncapi' | 'data';
 type Mode = 'edit' | 'split' | 'preview';
 
-interface FileInfo { path: string; kind: Kind; size: number; mtime: string; status?: string; lint?: number }
+interface FileInfo { path: string; kind: Kind; size: number; mtime: string; status?: string; lint?: number; tasks?: number; tasksDone?: number; words?: number; group?: string }
 interface LintIssue { line: number; rule: string; message: string }
 interface Info { name: string; path: string; readonly: boolean; version: string; settings?: boolean; statuses?: string[]; statusAliases?: Record<string, string>; plantuml: { available: boolean; mode: string } }
 interface UpdateInfo { current: string; latest?: string; available: boolean; url?: string; manager?: string }
@@ -190,6 +192,7 @@ function onEdit() {
   if (!doc) return;
   setDirty(view.state.doc.toString() !== doc.saved);
   schedulePreview();
+  updateStructureSoon();
 }
 
 // ---------- modes ----------
@@ -480,6 +483,7 @@ function renderMarkdown(text: string, docPath: string, seq: number) {
   box.append(frag);
   els.pvBody.className = '';
   els.pvBody.replaceChildren(box);
+  setupFolds(box, docPath);
 
   for (const el of box.querySelectorAll<HTMLElement>('.uml')) {
     if (el.dataset.idx !== undefined) {
@@ -508,11 +512,170 @@ els.preview.addEventListener('click', (e) => {
   }
 });
 
+// ---------- outline, word count and folding (Markdown) ----------
+
+const outlineUi = { btn: $<HTMLButtonElement>('outline'), panel: $('outline-panel'), words: $('doc-words') };
+let outlineOpen = false;
+let outlineHeadings: Heading[] = [];
+
+// Folded sections per file (kept while the preview is re-rendered). Keys: level, title and occurrence.
+const foldedSections = new Map<string, Set<string>>();
+let foldKeys: string[] = [];
+let foldBox: HTMLElement | null = null;
+let foldPath = '';
+const headingLevel = (el: Element) => (/^H([1-6])$/.exec(el.tagName)?.[1] ? Number(el.tagName[1]) : 0);
+
+function applyFolds() {
+  if (!foldBox) return;
+  const set = foldedSections.get(foldPath) ?? new Set<string>();
+  let hideBelow: number | null = null;
+  for (const el of Array.from(foldBox.children) as HTMLElement[]) {
+    const lvl = headingLevel(el);
+    let hidden: boolean;
+    if (lvl >= 2) {
+      if (hideBelow !== null && lvl > hideBelow) hidden = true;
+      else {
+        hidden = false;
+        hideBelow = set.has(el.dataset.fold ?? '') ? lvl : null;
+      }
+      el.classList.toggle('folded', !hidden && set.has(el.dataset.fold ?? ''));
+    } else if (lvl === 1) {
+      hidden = false;
+      hideBelow = null;
+    } else hidden = hideBelow !== null;
+    el.classList.toggle('fold-hidden', hidden);
+  }
+}
+
+function setupFolds(box: HTMLElement, path: string) {
+  foldBox = box;
+  foldPath = path;
+  foldKeys = [];
+  const seen = new Map<string, number>();
+  for (const el of Array.from(box.children) as HTMLElement[]) {
+    const lvl = headingLevel(el);
+    if (lvl < 2) continue;
+    const base = lvl + ':' + (el.textContent ?? '').trim();
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    const key = base + '#' + n;
+    el.dataset.fold = key;
+    foldKeys.push(key);
+    const b = document.createElement('span');
+    b.className = 'fold-btn';
+    b.setAttribute('role', 'button');
+    b.title = 'Fold or unfold this section';
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const set = foldedSections.get(path) ?? new Set<string>();
+      if (set.has(key)) set.delete(key); else set.add(key);
+      foldedSections.set(path, set);
+      applyFolds();
+    });
+    el.prepend(b);
+  }
+  applyFolds();
+}
+
+function foldAll(fold: boolean) {
+  foldedSections.set(foldPath, fold ? new Set(foldKeys) : new Set());
+  applyFolds();
+}
+
+function previewHeading(h: Heading): HTMLElement | null {
+  const all = Array.from(els.pvBody.querySelectorAll<HTMLElement>('.md > h1, .md > h2, .md > h3, .md > h4, .md > h5, .md > h6'));
+  const same = all.filter((e) => Number(e.tagName[1]) === h.level && (e.textContent ?? '').trim() === h.title.replace(/[*_`]/g, ''));
+  return same[0] ?? all.find((e) => (e.textContent ?? '').trim().startsWith(h.title.slice(0, 20))) ?? null;
+}
+
+function jumpToHeading(h: Heading) {
+  const el = previewHeading(h);
+  if (el) {
+    // make sure no folded parent hides it
+    const set = foldedSections.get(foldPath);
+    if (set && el.classList.contains('fold-hidden')) { set.clear(); applyFolds(); }
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  if (effectiveMode() !== 'preview') gotoLine(h.line);
+}
+
+function renderOutline() {
+  const { words, headings } = analyze(view.state.doc.toString());
+  outlineHeadings = headings;
+  const total = document.createElement('div');
+  total.className = 'ol-head';
+  const sum = document.createElement('span');
+  sum.textContent = `${words.toLocaleString()} words · about ${readMinutes(words)} min read`;
+  const actions = document.createElement('span');
+  actions.className = 'ol-actions';
+  for (const [label, fold] of [['Collapse all', true], ['Expand all', false]] as const) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.addEventListener('click', () => foldAll(fold));
+    actions.append(b);
+  }
+  total.append(sum, actions);
+  const minLevel = Math.min(...headings.map((h) => h.level), 6);
+  const max = Math.max(...headings.map((h) => h.words), 1);
+  const rows = headings.map((h) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ol-row';
+    b.style.paddingLeft = `${6 + (h.level - minLevel) * 16}px`;
+    const t = document.createElement('span');
+    t.className = 'ol-title';
+    t.textContent = h.title;
+    const bar = document.createElement('span');
+    bar.className = 'ol-bar';
+    bar.style.setProperty('--w', String(Math.round((h.words / max) * 100)) + '%');
+    const w = document.createElement('span');
+    w.className = 'ol-words';
+    w.textContent = h.words.toLocaleString();
+    w.title = `${h.words.toLocaleString()} words in this section${h.level < 6 ? ' (including subsections)' : ''}`;
+    b.append(t, bar, w);
+    b.addEventListener('click', () => jumpToHeading(h));
+    return b;
+  });
+  outlineUi.panel.replaceChildren(total, ...(rows.length ? rows : [Object.assign(document.createElement('div'), { className: 'ol-none', textContent: 'No headings.' })]));
+}
+
+// Toolbar chip (length of the open Markdown file) and the outline button; refreshed on every edit.
+function updateStructure() {
+  const md = doc?.kind === 'markdown';
+  outlineUi.btn.hidden = !md;
+  outlineUi.words.hidden = !md;
+  if (!md) { outlineUi.panel.hidden = true; return; }
+  const { words } = analyze(view.state.doc.toString());
+  outlineUi.words.textContent = `${words.toLocaleString()} words · ${readMinutes(words)} min`;
+  outlineUi.words.title = 'Prose only: front matter and code blocks are not counted (about 200 words per minute)';
+  outlineUi.panel.hidden = !outlineOpen;
+  if (outlineOpen) renderOutline();
+}
+const updateStructureSoon = debounce(updateStructure, 300);
+outlineUi.btn.addEventListener('click', () => { outlineOpen = !outlineOpen; updateStructure(); });
+
 // ---------- OpenAPI ----------
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let swagger: any = null;
 let swaggerFor: string | null = null;
+
+// Files the open OpenAPI/AsyncAPI document pulls in through $ref; a change in one re-renders the preview.
+let refDeps = new Set<string>();
+
+async function readSpecFile(p: string): Promise<string | null> {
+  if (!files.some((f) => f.path === p)) return null; // not listed: missing (or not a spec file), no request that ends in a 404
+  const r = await api<{ content: string }>('/api/file?path=' + enc(p));
+  return r.ok ? r.data.content : null;
+}
+
+// Inlines $refs to other files; problems are shown in the preview bar while the rest still renders.
+async function withFileRefs(spec: unknown, path: string): Promise<{ spec: unknown; problems: string[] }> {
+  const b = await bundleRefs(spec, path, readSpecFile);
+  refDeps = new Set(b.deps);
+  return { spec: b.spec, problems: b.problems };
+}
 
 function setPreviewError(msg: string | null) {
   els.pvError.hidden = msg === null;
@@ -536,7 +699,10 @@ async function renderOpenApi(text: string, path: string, seq: number) {
     setPreviewError('Missing "openapi" or "swagger" version field');
     return;
   }
-  setPreviewError(null);
+  const bundled = await withFileRefs(spec, path);
+  if (seq !== renderSeq) return;
+  spec = bundled.spec;
+  setPreviewError(bundled.problems.length ? 'Unresolved references:\n' + bundled.problems.join('\n') : null);
 
   if (swagger && swaggerFor === path && document.getElementById('swagger')) {
     swagger.specActions.updateJsonSpec(spec);
@@ -557,7 +723,7 @@ async function renderOpenApi(text: string, path: string, seq: number) {
   swaggerFor = path;
 }
 
-function renderAsyncApiDoc(text: string) {
+async function renderAsyncApiDoc(text: string, path: string, seq: number) {
   let spec: unknown;
   try {
     spec = loadYaml(text);
@@ -569,9 +735,11 @@ function renderAsyncApiDoc(text: string) {
     setPreviewError('Missing "asyncapi" version field');
     return;
   }
-  setPreviewError(null);
+  const bundled = await withFileRefs(spec, path);
+  if (seq !== renderSeq) return;
+  setPreviewError(bundled.problems.length ? 'Unresolved references:\n' + bundled.problems.join('\n') : null);
   els.pvBody.className = '';
-  els.pvBody.replaceChildren(renderAsyncApi(spec as Record<string, unknown>));
+  els.pvBody.replaceChildren(renderAsyncApi(bundled.spec as Record<string, unknown>));
 }
 
 // ---------- CSV ----------
@@ -626,7 +794,7 @@ async function renderPreview() {
   } else if (kind === 'openapi') {
     await renderOpenApi(text, path, seq);
   } else if (kind === 'asyncapi') {
-    renderAsyncApiDoc(text);
+    await renderAsyncApiDoc(text, path, seq);
   }
 }
 const schedulePreview = debounce(() => void renderPreview(), 350);
@@ -669,11 +837,38 @@ function statusChip(status: string): HTMLSpanElement {
   return s;
 }
 
+// "3/7" progress of the "- [ ]" / "- [x]" task list items of a file or folder
+function taskChip(done: number, total: number): HTMLSpanElement {
+  const s = document.createElement('span');
+  s.className = 'tasks' + (done >= total ? ' tasks-done' : '');
+  s.textContent = `${done}/${total}`;
+  s.title = `${done} of ${total} task${total === 1 ? '' : 's'} done`;
+  return s;
+}
+
+function taskTotals(n: TreeNode): { done: number; total: number } {
+  let done = 0, total = 0;
+  for (const f of n.files) { done += f.tasksDone ?? 0; total += f.tasks ?? 0; }
+  for (const d of n.dirs.values()) { const t = taskTotals(d); done += t.done; total += t.total; }
+  return { done, total };
+}
+
+// A file of a configured group (always-on context such as AGENTS.md, as opposed to the specs of a feature)
+const groupLabel = (g: string) => g.charAt(0).toUpperCase() + g.slice(1);
+function groupChip(group: string): HTMLSpanElement {
+  const s = document.createElement('span');
+  s.className = 'group-chip group-' + group.replace(/[^a-z0-9]/g, '');
+  s.textContent = group;
+  s.title = `Group: ${group}. Click to list this group.`;
+  s.addEventListener('click', () => { els.filter.value = 'group:' + group; renderTree(); els.filter.focus(); });
+  return s;
+}
+
 function fileLink(f: FileInfo, label: string): HTMLAnchorElement {
   const a = document.createElement('a');
   a.className = 'file' + (doc?.path === f.path ? ' active' : '');
   a.href = hashFor(f.path);
-  a.title = f.path;
+  a.title = f.words ? `${f.path} · ${f.words.toLocaleString()} words` : f.path;
   a.dataset.path = f.path;
   const badge = document.createElement('span');
   badge.className = 'badge';
@@ -696,6 +891,7 @@ function fileLink(f: FileInfo, label: string): HTMLAnchorElement {
   }
   a.append(badge, name);
   if (f.status) a.append(statusChip(f.status));
+  if (f.tasks) a.append(taskChip(f.tasksDone ?? 0, f.tasks));
   if (f.lint) {
     const l = document.createElement('span');
     l.className = 'lint-n';
@@ -721,7 +917,9 @@ function renderNode(n: TreeNode, into: HTMLElement) {
     det.open = openDirs.has(d.path);
     det.addEventListener('toggle', () => { if (det.open) openDirs.add(d.path); else openDirs.delete(d.path); });
     const sum = document.createElement('summary');
-    sum.textContent = d.name;
+    sum.append(document.createTextNode(d.name));
+    const tt = taskTotals(d);
+    if (tt.total) sum.append(taskChip(tt.done, tt.total));
     const kids = document.createElement('div');
     kids.className = 'children';
     renderNode(d, kids);
@@ -785,11 +983,23 @@ function renderHits(into: HTMLElement) {
   }
 }
 
-// Sidebar filters that select by metadata instead of text: "status:draft", "lint:" (files with lint issues)
+// Sidebar filters that select by metadata instead of text: "status:draft", "lint:" (files with lint issues), "tasks:open", "words:>500", "group:context"
 const metaFilter = (q: string): ((f: FileInfo) => boolean) | null => {
   const s = /^status:\s*(\S*)$/i.exec(q);
   if (s) { const v = s[1].toLowerCase(); return (f) => !!f.status && (!v || f.status.startsWith(v)); }
   if (/^lint:?$/i.test(q)) return (f) => !!f.lint;
+  // "group:context" files of a configured group (the built-in one is "context"), "group:" any group
+  const g = /^group:\s*(\S*)$/i.exec(q);
+  if (g) { const v = g[1].toLowerCase(); return (f) => !!f.group && (!v || f.group.startsWith(v)); }
+  // "words:>500" long files, "words:<100" short ones
+  const w = /^words:\s*([<>])\s*(\d+)$/i.exec(q);
+  if (w) { const n = +w[2]; return w[1] === '>' ? (f) => (f.words ?? 0) > n : (f) => f.kind === 'markdown' && (f.words ?? 0) < n; }
+  // "tasks:" files with task lists, "tasks:open" unfinished ones, "tasks:done" finished ones
+  const t = /^tasks:\s*(open|done)?$/i.exec(q);
+  if (t) {
+    const v = (t[1] ?? '').toLowerCase();
+    return (f) => !!f.tasks && (!v || (v === 'done' ? (f.tasksDone ?? 0) >= f.tasks : (f.tasksDone ?? 0) < f.tasks));
+  }
   return null;
 };
 
@@ -835,6 +1045,8 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+const closedGroups = new Set<string>();
+
 function renderTree() {
   const q = els.filter.value.trim().toLowerCase();
   els.tree.replaceChildren();
@@ -851,7 +1063,30 @@ function renderTree() {
     renderHits(els.tree);
     if (!names.length && (meta || (!hitsQuery && !searching))) els.tree.append('No matches.');
   } else {
-    renderNode(buildTree(files), els.tree);
+    // configured groups (built in: context) are pinned above the tree and left out of it
+    const groups = new Map<string, FileInfo[]>();
+    for (const f of files) if (f.group) groups.set(f.group, [...(groups.get(f.group) ?? []), f]);
+    const names = [...groups.keys()].sort((a, b) => (a === 'context' ? -1 : b === 'context' ? 1 : a.localeCompare(b)));
+    for (const name of names) {
+      const list = groups.get(name)!;
+      const det = document.createElement('details');
+      det.className = 'group';
+      det.dataset.group = name;
+      det.open = !closedGroups.has(name) || list.some((f) => f.path === doc?.path);
+      det.addEventListener('toggle', () => { if (det.open) closedGroups.delete(name); else closedGroups.add(name); });
+      const sum = document.createElement('summary');
+      sum.append(document.createTextNode(groupLabel(name)));
+      const n = document.createElement('span');
+      n.className = 'group-n';
+      n.textContent = String(list.length);
+      sum.append(n);
+      const kids = document.createElement('div');
+      kids.className = 'children';
+      for (const f of list) kids.append(fileLink(f, f.path));
+      det.append(sum, kids);
+      els.tree.append(det);
+    }
+    renderNode(buildTree(files.filter((f) => !f.group)), els.tree);
     if (!files.length) els.tree.textContent = 'No Markdown, PlantUML, Mermaid, CSV or OpenAPI files found.';
   }
 }
@@ -994,6 +1229,8 @@ async function deleteFile(path: string) {
     els.panes.hidden = true;
     els.empty.hidden = false;
     els.title.textContent = '';
+    updateDiffButton();
+    updateStructure();
     history.replaceState(null, '', location.pathname + location.search);
   }
   await refreshFiles();
@@ -1151,7 +1388,11 @@ async function refreshLint() {
   const seq = ++lintSeq;
   const path = doc?.path;
   const entry = files.find((f) => f.path === path);
-  lintUi.status.replaceChildren(...(entry?.status ? [statusChip(entry.status)] : []));
+  const chips: HTMLElement[] = [];
+  if (entry?.status) chips.push(statusChip(entry.status));
+  if (entry?.group) chips.push(groupChip(entry.group));
+  if (entry?.tasks) chips.push(taskChip(entry.tasksDone ?? 0, entry.tasks));
+  lintUi.status.replaceChildren(...chips);
   if (!path || doc?.kind !== 'markdown' || !entry?.lint) { renderLint([]); return; }
   const r = await api<LintIssue[]>('/api/lint?path=' + enc(path));
   if (seq !== lintSeq || doc?.path !== path) return;
@@ -1177,6 +1418,7 @@ async function openFile(path: string) {
   doc = { path, kind, mtime: r.data.mtime, eol: r.data.eol, saved: r.data.content };
   view.setState(makeState(r.data.content, path));
   els.title.textContent = path;
+  updateDiffButton();
   els.panes.hidden = false;
   els.empty.hidden = true;
   // Reveal the opened file in the tree.
@@ -1190,6 +1432,7 @@ async function openFile(path: string) {
   restoreScroll(path);
   void renderPreview();
   void refreshLint();
+  updateStructure();
   if (pendingLine?.path === path) { restorePv = null; gotoLine(pendingLine.line); pendingLine = null; }
 }
 
@@ -1320,6 +1563,8 @@ function connectEvents() {
     if (!doc || ev.path !== doc.path) {
       // A diagram referenced from an open Markdown file may have changed.
       if (doc?.kind === 'markdown' && diagramKindOf(ev.path)) { diagramCache.clear(); schedulePreview(); }
+      // ... or a fragment an OpenAPI/AsyncAPI document refers to
+      if ((doc?.kind === 'openapi' || doc?.kind === 'asyncapi') && refDeps.has(ev.path)) void refreshFiles().then(() => schedulePreview());
       return;
     }
     if (ev.op === 'removed') {
@@ -1402,6 +1647,13 @@ function renderGitDialog() {
     name.textContent = p;
     name.title = p;
     row.append(cb, m, name);
+    const df = document.createElement('a');
+    df.href = '#';
+    df.textContent = 'diff';
+    df.className = 'gd-open';
+    df.title = 'Show what changed';
+    df.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); void openDiff(p); });
+    row.append(df);
     // Deleted files cannot be opened; everything else jumps to the file.
     if (k !== 'D' && files.some((f) => f.path === p)) {
       const open = document.createElement('a');
@@ -1485,9 +1737,131 @@ async function refreshGit() {
     gitRow.hidden = false;
   }
   if (JSON.stringify(git.files ?? {}) !== before) renderTree();
+  updateDiffButton();
   if (gitDlg.dlg.open) renderGitDialog();
 }
 const refreshGitSoon = debounce(() => void refreshGit(), 400);
+
+// ---------- diff of a changed file against HEAD ----------
+
+interface GitDiff { path: string; status: string; from?: string; diff: string; added: number; removed: number; binary?: boolean; truncated?: boolean }
+interface DiffLine { t: 'hunk' | 'ctx' | 'add' | 'del' | 'meta'; text: string; o?: number; n?: number; hl?: [number, number][] }
+
+const diffDlg = {
+  dlg: $<HTMLDialogElement>('diff-dlg'), path: $('diff-path'), stat: $('diff-stat'), sub: $('diff-sub'),
+  body: $('diff-body'), open: $<HTMLAnchorElement>('diff-open'), close: $('diff-close'),
+};
+
+// Word level diff of two lines: the character ranges that differ in each (longest common subsequence of word tokens).
+function wordDiff(a: string, b: string): [[number, number][], [number, number][]] {
+  const tok = (s: string) => s.match(/\s+|\w+|[^\s\w]/g) ?? [];
+  const ta = tok(a), tb = tok(b);
+  if (ta.length * tb.length > 40000) return [[[0, a.length]], [[0, b.length]]];
+  const w: number[][] = Array.from({ length: ta.length + 1 }, () => new Array<number>(tb.length + 1).fill(0));
+  for (let i = ta.length - 1; i >= 0; i--)
+    for (let j = tb.length - 1; j >= 0; j--) w[i][j] = ta[i] === tb[j] ? w[i + 1][j + 1] + 1 : Math.max(w[i + 1][j], w[i][j + 1]);
+  const ra: [number, number][] = [], rb: [number, number][] = [];
+  const push = (r: [number, number][], from: number, to: number) => {
+    if (r.length && r[r.length - 1][1] === from) r[r.length - 1][1] = to; else r.push([from, to]);
+  };
+  let i = 0, j = 0, pa = 0, pb = 0;
+  while (i < ta.length || j < tb.length) {
+    if (i < ta.length && j < tb.length && ta[i] === tb[j]) { pa += ta[i].length; pb += tb[j].length; i++; j++; }
+    else if (j >= tb.length || (i < ta.length && w[i + 1][j] >= w[i][j + 1])) { push(ra, pa, pa + ta[i].length); pa += ta[i].length; i++; }
+    else { push(rb, pb, pb + tb[j].length); pb += tb[j].length; j++; }
+  }
+  // a changed run that is only whitespace is not worth highlighting on its own
+  const keep = (r: [number, number][], s: string) => r.filter(([x, y]) => s.slice(x, y).trim() !== '');
+  return [keep(ra, a), keep(rb, b)];
+}
+
+function parseDiff(text: string): DiffLine[] {
+  const out: DiffLine[] = [];
+  let o = 0, n = 0;
+  for (const ln of text.split('\n')) {
+    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(ln);
+    if (h) { o = +h[1]; n = +h[2]; out.push({ t: 'hunk', text: ln }); continue; }
+    if (ln.startsWith('+')) out.push({ t: 'add', text: ln.slice(1), n: n++ });
+    else if (ln.startsWith('-')) out.push({ t: 'del', text: ln.slice(1), o: o++ });
+    else if (ln.startsWith(' ')) out.push({ t: 'ctx', text: ln.slice(1), o: o++, n: n++ });
+    else if (ln.startsWith('\\')) out.push({ t: 'meta', text: ln });
+  }
+  // Within a block of removed lines followed by the same number of added lines, mark what differs inside each pair.
+  for (let i = 0; i < out.length;) {
+    if (out[i].t !== 'del') { i++; continue; }
+    let j = i; while (j < out.length && out[j].t === 'del') j++;
+    let k = j; while (k < out.length && out[k].t === 'add') k++;
+    if (k - j === j - i) {
+      for (let x = 0; x < j - i; x++) {
+        const [ha, hb] = wordDiff(out[i + x].text, out[j + x].text);
+        if (ha.length || hb.length) { out[i + x].hl = ha; out[j + x].hl = hb; }
+      }
+    }
+    i = Math.max(k, i + 1);
+  }
+  return out;
+}
+
+function diffRow(l: DiffLine): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'df-row df-' + l.t;
+  if (l.t === 'hunk' || l.t === 'meta') { row.textContent = l.text; return row; }
+  const num = (v?: number) => { const s = document.createElement('span'); s.className = 'df-n'; s.textContent = v ? String(v) : ''; return s; };
+  const sign = document.createElement('span');
+  sign.className = 'df-s';
+  sign.textContent = l.t === 'add' ? '+' : l.t === 'del' ? '−' : '';
+  const txt = document.createElement('span');
+  txt.className = 'df-t';
+  if (l.hl?.length) {
+    let at = 0;
+    for (const [x, y] of l.hl) {
+      txt.append(l.text.slice(at, x));
+      const m = document.createElement('mark');
+      m.textContent = l.text.slice(x, y);
+      txt.append(m);
+      at = y;
+    }
+    txt.append(l.text.slice(at));
+  } else txt.textContent = l.text || ' ';
+  row.append(num(l.o), num(l.n), sign, txt);
+  return row;
+}
+
+async function openDiff(path: string) {
+  diffDlg.path.textContent = path;
+  diffDlg.stat.replaceChildren();
+  diffDlg.sub.hidden = true;
+  diffDlg.body.textContent = 'Loading…';
+  const entry = files.find((f) => f.path === path);
+  diffDlg.open.hidden = !entry;
+  if (entry) diffDlg.open.href = hashFor(path);
+  if (!diffDlg.dlg.open) diffDlg.dlg.showModal();
+  const r = await api<GitDiff & { error?: string }>('/api/git/diff?path=' + enc(path));
+  if (!r.ok) { diffDlg.body.textContent = r.data.error ?? 'Could not load the diff.'; return; }
+  const d = r.data;
+  const add = document.createElement('span'); add.className = 'df-add-n'; add.textContent = `+${d.added}`;
+  const del = document.createElement('span'); del.className = 'df-del-n'; del.textContent = `−${d.removed}`;
+  const kind = document.createElement('span'); kind.className = 'df-kind'; kind.textContent = gitLabels[d.status] ?? 'Changed';
+  diffDlg.stat.replaceChildren(kind, add, del);
+  if (d.from) { diffDlg.sub.textContent = `Renamed from ${d.from}`; diffDlg.sub.hidden = false; }
+  if (d.binary) { diffDlg.body.textContent = 'Binary file changed.'; return; }
+  if (!d.diff.trim()) { diffDlg.body.textContent = d.from ? 'Renamed, content unchanged.' : 'No content changes.'; return; }
+  const rows = parseDiff(d.diff).map(diffRow);
+  if (d.truncated) { const t = document.createElement('div'); t.className = 'df-row df-meta'; t.textContent = 'Diff truncated (file too large).'; rows.push(t); }
+  diffDlg.body.replaceChildren(...rows);
+  diffDlg.body.scrollTop = 0;
+}
+
+function updateDiffButton() {
+  const k = doc ? git?.files?.[doc.path] : undefined;
+  diffBtn.hidden = !k;
+  if (k) diffBtn.title = `${gitLabels[k] ?? 'Changed'}: show what changed against the last commit`;
+}
+const diffBtn = $<HTMLButtonElement>('diff');
+diffBtn.addEventListener('click', () => { if (doc) void openDiff(doc.path); });
+diffDlg.close.addEventListener('click', () => diffDlg.dlg.close());
+diffDlg.open.addEventListener('click', () => { diffDlg.dlg.close(); if (gitDlg.dlg.open) gitDlg.dlg.close(); });
+diffDlg.dlg.addEventListener('click', (e) => { if (e.target === diffDlg.dlg) diffDlg.dlg.close(); });
 
 interface SettingsData {
   path: string; builtin: string[]; aliases: Record<string, string[]>; allowed: string[];

@@ -25,20 +25,21 @@ var webFS embed.FS
 var version = "dev"
 
 type config struct {
-	root        string
-	host        string
-	port        int
-	portSet     bool
-	noOpen      bool
-	readonly    bool
-	includeData bool
-	puServer    string
-	puJar       string
-	showVersion bool
-	selfUpdate  bool
-	checkUpdate bool
-	noUpdateChk bool
-	noGit       bool
+	root          string
+	host          string
+	port          int
+	portSet       bool
+	noOpen        bool
+	readonly      bool
+	includeData   bool
+	includeHidden bool
+	puServer      string
+	puJar         string
+	showVersion   bool
+	selfUpdate    bool
+	checkUpdate   bool
+	noUpdateChk   bool
+	noGit         bool
 }
 
 const usage = `specli - browser viewer/editor for spec-driven design artifacts
@@ -54,6 +55,8 @@ Options:
   --no-open              Do not open the browser
   --readonly             Disable saving/creating files
   --include-data         Also list non-API .yaml/.yml/.json files (editor only)
+  --include-hidden       Also list files in hidden folders (.kiro and .specify are always listed;
+                         .git, node_modules and tool caches never). Env: SPECLI_INCLUDE_HIDDEN=1
   --plantuml-server URL  Optional: render PlantUML on a server instead of the built-in browser engine.
                          The endpoint must accept the diagram as POST body and return SVG
                          (Kroki: http://host:8000/plantuml/svg, plantuml-server: http://host:8080/svg).
@@ -83,6 +86,7 @@ func parseArgs(args []string) (*config, error) {
 	flags.BoolVar(&cfg.noOpen, "no-open", false, "")
 	flags.BoolVar(&cfg.readonly, "readonly", false, "")
 	flags.BoolVar(&cfg.includeData, "include-data", false, "")
+	flags.BoolVar(&cfg.includeHidden, "include-hidden", os.Getenv("SPECLI_INCLUDE_HIDDEN") != "", "")
 	flags.StringVar(&cfg.puServer, "plantuml-server", os.Getenv("SPECLI_PLANTUML_SERVER"), "")
 	flags.StringVar(&cfg.puJar, "plantuml-jar", os.Getenv("SPECLI_PLANTUML_JAR"), "")
 	flags.BoolVar(&cfg.showVersion, "version", false, "")

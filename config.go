@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -40,6 +41,9 @@ func userConfigPath() string {
 //	  ignore: ["archive/**"]
 //	  require-sections:
 //	    "specs/**": [Goal, Acceptance Criteria]
+//	groups:                               # labelled sets of files, shown as sections above the tree
+//	  context: ["AGENTS.md", ".kiro/steering/**"]   # replaces the built-in list of that name
+//	  adr: ["decisions/**"]
 type lintConfig struct {
 	disabled     map[string]bool
 	words        []string
@@ -49,6 +53,24 @@ type lintConfig struct {
 	aliases      map[string]string // alias -> built-in status it looks like
 	ignore       []*regexp.Regexp
 	require      []requireRule
+	groups       []fileGroup // checked in order, the first match wins
+}
+
+// fileGroup is a named set of files, e.g. the always-on context of an AI agent
+// (AGENTS.md, a constitution, steering files) as opposed to the specs of a feature.
+type fileGroup struct {
+	name  string
+	globs []*regexp.Regexp
+}
+
+// defaultGroupGlobs are the files agent tools read for every task. They are shown
+// as the "context" group unless the config defines its own list for that name.
+var defaultGroupGlobs = map[string][]string{
+	"context": {
+		"**/AGENTS.md", "**/CLAUDE.md", "**/GEMINI.md", "**/constitution.md",
+		".kiro/steering/**", ".specify/memory/**", ".claude/**", ".cursor/**",
+		".github/copilot-instructions.md", ".github/instructions/**",
+	},
 }
 
 type requireRule struct {
@@ -59,6 +81,14 @@ type requireRule struct {
 func defaultLintConfig() *lintConfig {
 	lc := &lintConfig{disabled: map[string]bool{}, words: defaultPlaceholders}
 	lc.placeholders = placeholderRe(lc.words)
+	for name, globs := range defaultGroupGlobs {
+		g := fileGroup{name: name}
+		for _, p := range globs {
+			re, _ := globRe(p)
+			g.globs = append(g.globs, re)
+		}
+		lc.groups = append(lc.groups, g)
+	}
 	return lc
 }
 
@@ -180,9 +210,14 @@ func applyLintConfig(lc *lintConfig, src string) error {
 				return err
 			}
 			continue
+		case "groups":
+			if err := applyGroups(lc, v); err != nil {
+				return err
+			}
+			continue
 		case "lint":
 		default:
-			return fmt.Errorf("unknown key %q (supported: statuses, status-aliases, lint)", key)
+			return fmt.Errorf("unknown key %q (supported: statuses, status-aliases, groups, lint)", key)
 		}
 		sec, ok := v.(map[string]any)
 		if !ok && v != nil {
@@ -228,6 +263,64 @@ func applyLintConfig(lc *lintConfig, src string) error {
 	}
 	lc.placeholders = placeholderRe(append(append([]string{}, lc.words...), lc.extraWords...))
 	return nil
+}
+
+// applyGroups reads "name: [glob, ...]". A name that already exists (the built-in
+// "context" or one from the user config) is replaced; an empty list removes it.
+func applyGroups(lc *lintConfig, v any) error {
+	m, ok := v.(map[string]any)
+	if !ok && v != nil {
+		return fmt.Errorf("groups must map a group name to a list of path patterns")
+	}
+	names := make([]string, 0, len(m))
+	for k := range m {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, raw := range names {
+		name := strings.ToLower(strings.TrimSpace(raw))
+		if name == "" || strings.ContainsAny(name, "\"\n:") {
+			return fmt.Errorf("groups: bad group name %q", raw)
+		}
+		g := fileGroup{name: name}
+		for _, p := range asList(m[raw]) {
+			re, err := globRe(p)
+			if err != nil {
+				return fmt.Errorf("groups.%s: bad pattern %q", name, p)
+			}
+			g.globs = append(g.globs, re)
+		}
+		kept := lc.groups[:0:0]
+		replaced := false
+		for _, old := range lc.groups {
+			if old.name == name {
+				replaced = true
+				if len(g.globs) > 0 {
+					kept = append(kept, g)
+				}
+				continue
+			}
+			kept = append(kept, old)
+		}
+		if !replaced && len(g.globs) > 0 {
+			kept = append(kept, g)
+		}
+		lc.groups = kept
+	}
+	return nil
+}
+
+// groupOf returns the name of the first group a file belongs to, or "".
+func (lc *lintConfig) groupOf(rel string) string {
+	rel = filepath.ToSlash(rel)
+	for _, g := range lc.groups {
+		for _, re := range g.globs {
+			if re.MatchString(rel) {
+				return g.name
+			}
+		}
+	}
+	return ""
 }
 
 // builtinStatuses are the statuses that have a colour; aliases borrow it.

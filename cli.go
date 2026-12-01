@@ -19,6 +19,8 @@ relative links and the rules of .specli.yml) and exits 1 if there are findings.
 Options:
   --format text|json|github   Output format (default text). "github" prints
                               workflow annotations for GitHub Actions.
+  --include-hidden            Also check files in hidden folders (.kiro and .specify
+                              are always checked).
 `
 
 // runSubcommand handles "specli lint". It returns false if
@@ -76,6 +78,7 @@ func runLint(args []string, stdout, stderr io.Writer) int {
 	fl.SetOutput(stderr)
 	fl.Usage = func() { fmt.Fprint(stderr, lintUsage) }
 	format := fl.String("format", "text", "")
+	includeHidden := fl.Bool("include-hidden", os.Getenv("SPECLI_INCLUDE_HIDDEN") != "", "")
 	pos, err := parseInterspersed(fl, args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -98,6 +101,7 @@ func runLint(args []string, stdout, stderr io.Writer) int {
 	}
 
 	sc := newScanner(root, false)
+	sc.includeHidden = *includeHidden
 	files, err := sc.scan()
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
@@ -117,7 +121,7 @@ func runLint(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			continue
 		}
-		_, issues := sc.lint(full, filepath.FromSlash(f.Path), st)
+		_, issues, _ := sc.lint(full, filepath.FromSlash(f.Path), st)
 		for _, is := range issues {
 			findings = append(findings, lintFinding{f.Path, is.Line, is.Rule, is.Message})
 		}

@@ -38,6 +38,7 @@ func newServer(cfg *config, root string, static fs.FS, port int) *Server {
 		git:    newGitProbe(root, !cfg.noGit),
 		static: static,
 	}
+	s.sc.includeHidden = cfg.includeHidden
 	if isLoopback(cfg.host) {
 		p := fmt.Sprint(port)
 		s.allowedHosts = map[string]bool{
@@ -56,6 +57,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/config", s.handleConfig)
 	mux.HandleFunc("/api/git", s.handleGit)
 	mux.HandleFunc("/api/git/commit", s.handleGitCommit)
+	mux.HandleFunc("/api/git/diff", s.handleGitDiff)
 	mux.HandleFunc("/api/files", s.handleFiles)
 	mux.HandleFunc("/api/file", s.handleFile)
 	mux.HandleFunc("/api/lint", s.handleLint)
@@ -126,8 +128,18 @@ func (s *Server) resolve(rel string) (string, error) {
 	if strings.HasPrefix(rel, "/") || filepath.IsAbs(filepath.FromSlash(rel)) {
 		return "", errBadPath
 	}
-	for _, seg := range strings.Split(rel, "/") {
-		if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, ".") || seg == "node_modules" {
+	segs := strings.Split(rel, "/")
+	for i, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", errBadPath
+		}
+		// folders follow the scan rules (.kiro and .specify, or any with --include-hidden);
+		// a file name is never allowed to be hidden (.env, .specli.yml)
+		if i == len(segs)-1 {
+			if strings.HasPrefix(seg, ".") || seg == "node_modules" {
+				return "", errBadPath
+			}
+		} else if skipDir(seg, s.cfg.includeHidden) {
 			return "", errBadPath
 		}
 	}
@@ -194,6 +206,32 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 
 func (s *Server) handleGit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.git.status())
+}
+
+// handleGitDiff returns the change of one file against HEAD (read-only).
+func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
+	rel := r.URL.Query().Get("path")
+	if rel == "" {
+		httpErr(w, 400, "path is required")
+		return
+	}
+	d, err := s.git.diff(rel, func(p string) ([]byte, error) {
+		full, err := s.resolve(p)
+		if err != nil {
+			return nil, err
+		}
+		f, err := os.Open(full)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		return io.ReadAll(io.LimitReader(f, maxDiffBytes+1))
+	})
+	if err != nil {
+		httpErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, d)
 }
 
 func (s *Server) handleGitCommit(w http.ResponseWriter, r *http.Request) {
@@ -290,7 +328,7 @@ func (s *Server) handleLint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sc.refreshConfig()
-	_, issues := s.sc.lint(full, filepath.FromSlash(rel), st)
+	_, issues, _ := s.sc.lint(full, filepath.FromSlash(rel), st)
 	if issues == nil {
 		issues = []Issue{}
 	}
@@ -351,7 +389,7 @@ func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 500, err.Error())
 		return
 	}
-	updated := fixLinksAfterMove(s.root, from, to)
+	updated := fixLinksAfterMove(s.root, from, to, s.cfg.includeHidden)
 	writeJSON(w, 200, map[string]any{"path": req.To, "updated": updated})
 }
 

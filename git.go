@@ -215,3 +215,106 @@ func (g *gitProbe) commit(message string, paths []string) (string, error) {
 	first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 	return first, nil
 }
+
+// GitDiff is the change of one file against HEAD, as unified diff hunks.
+type GitDiff struct {
+	Path      string `json:"path"`
+	Status    string `json:"status"` // M A D R ? U
+	From      string `json:"from,omitempty"`
+	Diff      string `json:"diff"` // unified diff starting at the first hunk header
+	Added     int    `json:"added"`
+	Removed   int    `json:"removed"`
+	Binary    bool   `json:"binary,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+const maxDiffBytes = 1 << 20
+
+// diff returns the working tree change of one changed file (root-relative path).
+// Like commit, it only answers for files git currently reports as changed.
+// New files (untracked or added) are shown as all-added from their current content,
+// which also covers repositories without a first commit. read loads such a file.
+func (g *gitProbe) diff(rel string, read func(string) ([]byte, error)) (GitDiff, error) {
+	if g.bin == "" {
+		return GitDiff{}, errors.New("git is not available")
+	}
+	g.mu.Lock()
+	g.at = time.Time{}
+	g.mu.Unlock()
+	st := g.status()
+	if !st.Repo {
+		return GitDiff{}, errors.New("not a git repository")
+	}
+	kind, ok := st.Files[rel]
+	if !ok {
+		return GitDiff{}, fmt.Errorf("%s has no changes", rel)
+	}
+	d := GitDiff{Path: rel, Status: kind}
+	switch kind {
+	case "?", "A":
+		b, err := read(rel)
+		if err != nil {
+			return d, err
+		}
+		d.Diff, d.Binary, d.Truncated = allAdded(b)
+	default:
+		specs := []string{rel}
+		if o := st.orig[rel]; o != "" {
+			d.From = o
+			specs = append(specs, o)
+		}
+		args := append([]string{"--literal-pathspecs", "diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "-U3", "--"}, specs...)
+		out, err := g.run(args...)
+		if err != nil {
+			return d, err
+		}
+		text := string(out)
+		if i := strings.Index(text, "\n@@ "); i >= 0 {
+			text = text[i+1:]
+		} else if strings.HasPrefix(text, "@@ ") {
+			// already starts at the hunk
+		} else {
+			d.Binary = strings.Contains(text, "Binary files") || strings.Contains(text, "GIT binary patch")
+			text = ""
+		}
+		if len(text) > maxDiffBytes {
+			text = text[:maxDiffBytes]
+			if i := strings.LastIndex(text, "\n"); i > 0 {
+				text = text[:i+1]
+			}
+			d.Truncated = true
+		}
+		d.Diff = text
+	}
+	for _, ln := range strings.Split(d.Diff, "\n") {
+		switch {
+		case strings.HasPrefix(ln, "+"):
+			d.Added++
+		case strings.HasPrefix(ln, "-"):
+			d.Removed++
+		}
+	}
+	return d, nil
+}
+
+// allAdded renders new file content as a single all-added hunk.
+func allAdded(b []byte) (diff string, binary, truncated bool) {
+	if bytes.IndexByte(b, 0) >= 0 {
+		return "", true, false
+	}
+	if len(b) > maxDiffBytes {
+		b = b[:maxDiffBytes]
+		truncated = true
+	}
+	text := strings.ReplaceAll(string(b), "\r\n", "\n")
+	if text == "" {
+		return "", false, truncated
+	}
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "@@ -0,0 +1,%d @@\n", len(lines))
+	for _, l := range lines {
+		sb.WriteString("+" + l + "\n")
+	}
+	return sb.String(), false, truncated
+}

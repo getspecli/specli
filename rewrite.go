@@ -103,7 +103,7 @@ func retarget(t, oldDir, newDir, movedFrom, movedTo string) (string, bool) {
 // fixLinksAfterMove updates the Markdown files of the root after from was
 // renamed to to: links to the moved file, and the relative links inside it if
 // it changed folder. It returns the number of files it rewrote.
-func fixLinksAfterMove(root, from, to string) int {
+func fixLinksAfterMove(root, from, to string, includeHidden bool) int {
 	updated := 0
 	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -113,7 +113,7 @@ func fixLinksAfterMove(root, from, to string) int {
 			return nil
 		}
 		if d.IsDir() {
-			if p != root && skipDir(d.Name()) {
+			if p != root && skipDir(d.Name(), includeHidden) {
 				return fs.SkipDir
 			}
 			return nil

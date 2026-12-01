@@ -602,3 +602,269 @@ func TestSettingsAPI(t *testing.T) {
 		t.Errorf("remote read: %d", r.code)
 	}
 }
+
+func TestHiddenFolders(t *testing.T) {
+	s, root := newTestServer(t, nil)
+	write(t, root, "a.md", "# a")
+	write(t, root, ".kiro/specs/login/requirements.md", "# req")
+	write(t, root, ".specify/memory/constitution.md", "# c")
+	write(t, root, ".other/o.md", "# o")
+	write(t, root, ".git/g.md", "# g")
+	write(t, root, "node_modules/n.md", "# n")
+	write(t, root, ".hidden.md", "# file")
+
+	list := func() []string {
+		files, err := s.sc.scan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, f := range files {
+			out = append(out, f.Path)
+		}
+		return out
+	}
+	// default: only the folders spec tools use
+	want := []string{".hidden.md", ".kiro/specs/login/requirements.md", ".specify/memory/constitution.md", "a.md"}
+	if got := list(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("default scan\n got  %v\n want %v", got, want)
+	}
+	for p, ok := range map[string]bool{
+		".kiro/specs/login/requirements.md": true, ".specify/memory/constitution.md": true,
+		".other/o.md": false, ".git/g.md": false, "node_modules/n.md": false, ".hidden.md": false, ".kiro/.hidden.md": false,
+	} {
+		if _, err := s.resolve(p); (err == nil) != ok {
+			t.Errorf("resolve(%q): err=%v, want ok=%v", p, err, ok)
+		}
+	}
+	// the file API follows the listing
+	if r := do(s, "GET", "/api/file?path=.kiro/specs/login/requirements.md", "", nil); r.code != 200 {
+		t.Errorf("read .kiro file: %d %s", r.code, r.body)
+	}
+	if r := do(s, "GET", "/api/file?path=.other/o.md", "", nil); r.code == 200 {
+		t.Errorf("hidden folder must not be readable by default")
+	}
+
+	// --include-hidden: every hidden folder, but never VCS data or dependencies
+	s.cfg.includeHidden = true
+	s.sc.includeHidden = true
+	want = []string{".hidden.md", ".kiro/specs/login/requirements.md", ".other/o.md", ".specify/memory/constitution.md", "a.md"}
+	if got := list(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("include-hidden scan\n got  %v\n want %v", got, want)
+	}
+	for p, ok := range map[string]bool{".other/o.md": true, ".git/g.md": false, "node_modules/n.md": false, ".hidden.md": false} {
+		if _, err := s.resolve(p); (err == nil) != ok {
+			t.Errorf("include-hidden resolve(%q): err=%v, want ok=%v", p, err, ok)
+		}
+	}
+}
+
+func TestParseIncludeHiddenFlag(t *testing.T) {
+	cfg, err := parseArgs([]string{"docs", "--include-hidden"})
+	if err != nil || !cfg.includeHidden {
+		t.Fatalf("cfg=%+v err=%v", cfg, err)
+	}
+}
+
+func TestTaskProgress(t *testing.T) {
+	s, root := newTestServer(t, nil)
+	write(t, root, ".kiro/specs/login/tasks.md", "# Tasks\n\n- [x] 1. Model\n- [ ] 2. API\n  - [X] 2.1 Route\n  - [ ] 2.2 Tests\n* [ ] star\n1. [x] numbered\n\n```\n- [ ] in code\n```\n\n- [] not a task\n- [x]no space\n- [ ]\n")
+	write(t, root, "plain.md", "# Plain\n\nnothing\n")
+	files, err := s.sc.scan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		switch f.Path {
+		case ".kiro/specs/login/tasks.md":
+			if f.Tasks != 7 || f.TasksDone != 3 {
+				t.Errorf("tasks: %d/%d, want 3/7", f.TasksDone, f.Tasks)
+			}
+		case "plain.md":
+			if f.Tasks != 0 {
+				t.Errorf("plain.md has no tasks, got %d", f.Tasks)
+			}
+		}
+	}
+}
+
+func TestGitDiff(t *testing.T) {
+	bin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		c := exec.Command(bin, append([]string{"-C", dir}, args...)...)
+		c.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	read := func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, p)) }
+	g := newGitProbe(dir, true)
+
+	run("init", "-b", "main")
+	os.WriteFile(filepath.Join(dir, "a.md"), []byte("one\ntwo\nthree\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "gone.md"), []byte("bye\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "old name.md"), []byte("keep\nthis\nfile\ncontent\n"), 0o644)
+	// before the first commit every file is new
+	if d, err := g.diff("a.md", read); err != nil || d.Status != "?" || d.Added != 3 || !strings.HasPrefix(d.Diff, "@@ -0,0 +1,3 @@\n+one\n") {
+		t.Fatalf("untracked before first commit: %+v %v", d, err)
+	}
+	run("add", ".")
+	run("commit", "-m", "init")
+
+	os.WriteFile(filepath.Join(dir, "a.md"), []byte("one\n2\nthree\nfour\n"), 0o644)
+	os.Remove(filepath.Join(dir, "gone.md"))
+	os.Rename(filepath.Join(dir, "old name.md"), filepath.Join(dir, "new name.md"))
+	os.WriteFile(filepath.Join(dir, "new.md"), []byte("n1\r\nn2\r\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "bin.dat"), []byte{1, 0, 2}, 0o644)
+	run("add", "new name.md") // stage the rename target; git pairs it with the deleted source
+	run("rm", "-q", "--cached", "old name.md")
+
+	d, err := g.diff("a.md", read)
+	if err != nil || d.Status != "M" || d.Added != 2 || d.Removed != 1 || !strings.HasPrefix(d.Diff, "@@ ") || !strings.Contains(d.Diff, "-two\n+2\n") {
+		t.Fatalf("modified: %+v %v", d, err)
+	}
+	if d, err = g.diff("gone.md", read); err != nil || d.Status != "D" || d.Removed != 1 || d.Added != 0 {
+		t.Fatalf("deleted: %+v %v", d, err)
+	}
+	if d, err = g.diff("new.md", read); err != nil || d.Status != "?" || d.Added != 2 || strings.Contains(d.Diff, "\r") {
+		t.Fatalf("untracked: %+v %v", d, err)
+	}
+	if d, err = g.diff("bin.dat", read); err != nil || !d.Binary || d.Diff != "" {
+		t.Fatalf("binary: %+v %v", d, err)
+	}
+	if _, err = g.diff("untouched.md", read); err == nil {
+		t.Fatal("a file without changes must be refused")
+	}
+	if _, err = g.diff("../etc/passwd", read); err == nil {
+		t.Fatal("a path outside the changes must be refused")
+	}
+}
+
+func TestGitDiffEndpoint(t *testing.T) {
+	bin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	s, root := newTestServer(t, nil)
+	c := exec.Command(bin, "-C", root, "init", "-b", "main")
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	write(t, root, "a.md", "# a\n")
+	r := do(s, "GET", "/api/git/diff?path=a.md", "", nil)
+	if r.code != 200 || !strings.Contains(r.body, `"added":1`) || !strings.Contains(r.body, `+# a`) {
+		t.Fatalf("diff: %d %s", r.code, r.body)
+	}
+	if r := do(s, "GET", "/api/git/diff?path=nope.md", "", nil); r.code != 400 {
+		t.Fatalf("unchanged file: %d %s", r.code, r.body)
+	}
+	if r := do(s, "GET", "/api/git/diff", "", nil); r.code != 400 {
+		t.Fatalf("missing path: %d", r.code)
+	}
+}
+
+func TestReferencedFragmentsAreListed(t *testing.T) {
+	s, root := newTestServer(t, nil)
+	write(t, root, "api/openapi.yaml", "openapi: 3.0.3\ninfo: {}\npaths:\n  /pets:\n    $ref: './paths/pets.yaml'\ncomponents:\n  schemas:\n    Pet:\n      $ref: \"../schemas/pet.yaml#/Pet\"\n    Remote:\n      $ref: https://example.com/x.yaml\n")
+	write(t, root, "api/paths/pets.yaml", "get:\n  responses:\n    '200':\n      content:\n        application/json:\n          schema:\n            $ref: '../../schemas/tag.json'\n")
+	write(t, root, "schemas/pet.yaml", "Pet:\n  properties:\n    tag:\n      $ref: ./tag.json\n")
+	write(t, root, "schemas/tag.json", `{"type": "string", "x": {"$ref": "../../nope.yaml"}}`)
+	write(t, root, "schemas/unrelated.yaml", "services:\n  web: {}\n")
+
+	files, err := s.sc.scan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, f := range files {
+		got[f.Path] = f.Kind
+	}
+	want := map[string]string{
+		"api/openapi.yaml": "openapi", "api/paths/pets.yaml": "data", "schemas/pet.yaml": "data", "schemas/tag.json": "data",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("scan mismatch\n got  %v\n want %v", got, want)
+	}
+}
+
+func TestMarkdownWordCount(t *testing.T) {
+	res := lintMarkdown("---\nstatus: draft\ntitle: not counted\n---\n# Title two\n\nHello big world.\n\n```\ncode words here\n```\nmore\n", nil)
+	if res.words != 6 { // heading (2) + sentence (3) + "more"; front matter and code are not prose
+		t.Fatalf("words = %d, want 6", res.words)
+	}
+}
+
+func TestFileGroups(t *testing.T) {
+	s, root := newTestServer(t, nil)
+	write(t, root, "AGENTS.md", "# Agents\n\nrules\n")
+	write(t, root, "docs/CLAUDE.md", "# Claude\n\nrules\n")
+	write(t, root, ".kiro/steering/tech.md", "# Tech\n\nstack\n")
+	write(t, root, ".kiro/specs/login/requirements.md", "# Req\n\nlogin\n")
+	write(t, root, ".specify/memory/constitution.md", "# C\n\narticles\n")
+	write(t, root, ".github/copilot-instructions.md", "# Copilot\n\nrules\n")
+	write(t, root, "decisions/001.md", "# ADR\n\nwhy\n")
+	write(t, root, "README.md", "# Readme\n\nhi\n")
+
+	groups := func() map[string]string {
+		files, err := s.sc.scan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]string{}
+		for _, f := range files {
+			m[f.Path] = f.Group
+		}
+		return m
+	}
+	want := map[string]string{
+		"AGENTS.md": "context", "docs/CLAUDE.md": "context", ".kiro/steering/tech.md": "context", ".specify/memory/constitution.md": "context",
+		".github/copilot-instructions.md": "context", ".kiro/specs/login/requirements.md": "", "decisions/001.md": "", "README.md": "",
+	}
+	if got := groups(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("default groups\n got  %v\n want %v", got, want)
+	}
+
+	// a project config adds a group and replaces the list of the built-in one
+	write(t, root, ".specli.yml", "groups:\n  adr: [\"decisions/**\"]\n  context: [AGENTS.md]\n")
+	want["docs/CLAUDE.md"], want[".kiro/steering/tech.md"], want[".specify/memory/constitution.md"], want[".github/copilot-instructions.md"] = "", "", "", ""
+	want["decisions/001.md"] = "adr"
+	if got := groups(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("configured groups\n got  %v\n want %v", got, want)
+	}
+
+	// an empty list removes a group
+	write(t, root, ".specli.yml", "groups:\n  context: []\n")
+	if got := groups(); got["AGENTS.md"] != "" {
+		t.Fatalf("context should be removed: %v", got)
+	}
+
+	if _, err := parseLintConfig("groups:\n  bad: just-a-string-is-fine\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseLintConfig("groups: nope\n"); err == nil {
+		t.Fatal("groups must be a mapping")
+	}
+}
+
+func TestSettingsKeepGroups(t *testing.T) {
+	tree, err := miniYAML("groups:\n  context: [AGENTS.md, \"docs/**\"]\nstatuses: [draft]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applySettings(tree, settingsView{Aliases: map[string][]string{}}); err != nil {
+		t.Fatal(err)
+	}
+	var sb strings.Builder
+	if err := writeYAMLMap(&sb, tree, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	out := sb.String()
+	if !strings.Contains(out, "groups:") || !strings.Contains(out, "AGENTS.md") || !strings.Contains(out, "docs/**") {
+		t.Fatalf("groups lost when saving settings:\n%s", out)
+	}
+}
