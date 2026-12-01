@@ -2,9 +2,9 @@
 // Drives the built binary (../bin/specli) through the key features on a throw-away copy of ../examples
 // (including the local examples/petstore, if present), records it with Playwright and encodes an
 // H.264 mp4 that plays in every browser (yuv420p, faststart, no audio).
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { chromium } from '@playwright/test';
 
@@ -20,8 +20,121 @@ const work = mkdtempSync(join(tmpdir(), 'specli-demo-'));
 const home = mkdtempSync(join(tmpdir(), 'specli-demo-home-'));
 const raw = mkdtempSync(join(tmpdir(), 'specli-demo-video-'));
 cpSync(resolve(here, '..', 'examples'), work, { recursive: true });
-spawnSync('git', ['init', '-q', work], { stdio: 'ignore' });
 if (!existsSync(join(work, 'petstore', 'README.md'))) throw new Error('examples/petstore is missing');
+
+// Demo content for the review features: agent context, a Kiro style feature spec and a split OpenAPI document.
+const put = (rel, text) => {
+  mkdirSync(dirname(join(work, rel)), { recursive: true });
+  writeFileSync(join(work, rel), text);
+};
+put('AGENTS.md', '# Agents\n\nRun the tests before you commit. Keep specs short and testable.\n');
+put('.kiro/steering/product.md', '# Product\n\nA shop for pets: browse, order, track.\n');
+put('.kiro/steering/tech.md', '# Tech\n\nGo backend, REST with OpenAPI, PostgreSQL.\n');
+put('.kiro/specs/login/requirements.md', `---
+status: review
+---
+# Requirements: Login
+
+## User stories
+
+1. As a customer I can log in with my email and password.
+2. After 5 failed attempts the account is locked for 15 minutes.
+3. Sessions expire after 30 minutes of inactivity.
+
+## Acceptance criteria
+
+- A wrong password never reveals whether the email exists.
+- A locked account shows the remaining time.
+`);
+put('.kiro/specs/login/tasks.md', `# Tasks
+
+- [x] 1. User model and migration
+- [ ] 2. Login endpoint
+  - [ ] 2.1 Password hashing
+  - [ ] 2.2 Rate limiting
+- [ ] 3. Session expiry
+- [ ] 4. Login form
+- [ ] 5. Tests
+`);
+put('orders-api/openapi.yaml', `openapi: 3.0.3
+info:
+  title: Orders API
+  version: 1.0.0
+  description: Split into fragments with $ref, resolved in the browser.
+paths:
+  /orders:
+    $ref: ./paths/orders.yaml
+`);
+put('orders-api/paths/orders.yaml', `get:
+  summary: List orders
+  tags: [orders]
+  responses:
+    '200':
+      description: All orders of the customer
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: ../schemas/order.yaml
+post:
+  summary: Place an order
+  tags: [orders]
+  requestBody:
+    content:
+      application/json:
+        schema:
+          $ref: ../schemas/order.yaml
+  responses:
+    '201':
+      description: Created
+`);
+put('orders-api/schemas/order.yaml', `type: object
+required: [petId, quantity]
+properties:
+  id: {type: integer, format: int64}
+  petId: {type: integer, format: int64}
+  quantity: {type: integer, minimum: 1}
+  status:
+    type: string
+    enum: [placed, approved, delivered]
+`);
+
+const git = (...args) =>
+  spawnSync('git', ['-C', work, '-c', 'user.name=Demo', '-c', 'user.email=demo@example.com', ...args], { stdio: 'ignore' });
+git('init', '-q', '-b', 'main');
+git('add', '-A');
+git('commit', '-q', '-m', 'Baseline specs');
+
+// What an agent changed since the last commit: a reworded requirement, ticked tasks, a new design.
+put('.kiro/specs/login/requirements.md', `---
+status: review
+---
+# Requirements: Login
+
+## User stories
+
+1. As a customer I can log in with my email and password.
+2. After 3 failed attempts the account is locked for 30 minutes.
+3. Sessions expire after 30 minutes of inactivity.
+4. Passwords are hashed with argon2id.
+
+## Acceptance criteria
+
+- A wrong password never reveals whether the email exists.
+- A locked account shows the remaining time.
+`);
+put('.kiro/specs/login/tasks.md', `# Tasks
+
+- [x] 1. User model and migration
+- [ ] 2. Login endpoint
+  - [x] 2.1 Password hashing
+  - [x] 2.2 Rate limiting
+- [ ] 3. Session expiry
+- [ ] 4. Login form
+- [ ] 5. Tests
+`);
+put('.kiro/specs/login/design.md', '---\nstatus: draft\n---\n# Design: Login\n\nPOST /login checks the password with argon2id and creates a session.\n');
 
 const server = spawn(bin, [work, '--no-open', '--port', port, '--no-update-check'], {
   stdio: 'ignore',
@@ -204,25 +317,57 @@ await page.evaluate(() => {
 await hideCard();
 await sleep(900);
 
-// ---- 2. Markdown with embedded diagrams ----------------------------------------------------
-await caption('Every spec in your project, <b>one sidebar</b>');
-await click(folder('petstore'));
-await sleep(700);
-await open('petstore/README.md');
-await sleep(1200);
-await caption('Markdown with front matter, <b>PlantUML</b> and <b>Mermaid</b> embedded');
-await click(page.locator('#modes button[data-mode="preview"]'));
-await sleep(1200);
-await scrollPreview(600);
-await sleep(2000);
-await scrollPreview(1300);
+// ---- 2. context apart from specs, task progress --------------------------------------------
+await caption('Agent context <b>pinned apart</b> from the specs');
 await sleep(2200);
-await scrollPreview(2000);
+await click(folder('.kiro'));
+await sleep(500);
+await click(folder('specs'));
+await sleep(500);
+await click(folder('login'));
+await caption('<b>Task progress</b> per file and per folder');
+await sleep(2600);
+
+// ---- 3. what changed -----------------------------------------------------------------------
+await caption('See <b>exactly what changed</b> since the last commit');
+await open('.kiro/specs/login/requirements.md');
+await sleep(1000);
+await click(page.locator('#diff'));
+await sleep(4200);
+await page.keyboard.press('Escape');
+await sleep(600);
+await open('.kiro/specs/login/tasks.md');
 await sleep(1800);
-await click(page.locator('#modes button[data-mode="split"]'));
+await caption('Filter the unfinished work: <b>tasks:open</b>');
+await page.locator('#filter').focus();
+await typeText('tasks:open', 90);
+await sleep(2400);
+await page.locator('#filter').fill('');
 await sleep(400);
 
-// ---- 3. live PlantUML ----------------------------------------------------------------------
+// ---- 4. outline and folding ----------------------------------------------------------------
+await caption('An <b>outline</b> with the length of every section, and <b>foldable</b> sections');
+await click(folder('petstore'));
+await sleep(500);
+await open('petstore/README.md');
+await click(page.locator('#modes button[data-mode="preview"]'));
+await sleep(1200);
+await click(page.locator('#outline'));
+await sleep(2600);
+const contents = page.locator('.md > h2', { hasText: 'Contents' });
+await moveTo(contents);
+await sleep(300);
+await click(contents.locator('.fold-btn'));
+await sleep(1500);
+await click(page.locator('#outline-panel').getByRole('button', { name: 'Collapse all' }));
+await sleep(1600);
+await click(page.locator('#outline-panel').getByRole('button', { name: 'Expand all' }));
+await sleep(900);
+await click(page.locator('#outline'));
+await click(page.locator('#modes button[data-mode="split"]'));
+await sleep(500);
+
+// ---- 5. live PlantUML ----------------------------------------------------------------------
 await caption('Edit on the left, <b>see the diagram update</b> on the right');
 await open('petstore/domain-model.puml');
 await sleep(1500);
@@ -234,102 +379,62 @@ await typeText('class Review\n');
 await typeText('Review --> Pet : about\n');
 await sleep(2200);
 await page.keyboard.press('Control+s');
-await sleep(1200);
+await sleep(1000);
 
-// ---- 4. Mermaid with errors ----------------------------------------------------------------
-await caption('Mermaid too, with <b>readable syntax errors</b>');
-await open('petstore/pet-lifecycle.mmd');
-await sleep(1800);
-await caretToEnd();
-await typeText('  sold -->', 90);
-await sleep(2600);
-for (let i = 0; i < 10; i++) await page.keyboard.press('Backspace');
-await sleep(1400);
-
-// ---- 5. OpenAPI ----------------------------------------------------------------------------
-await caption('OpenAPI in <b>Swagger UI</b>, AsyncAPI as readable docs');
-await open('petstore/openapi.yaml');
+// ---- 6. split OpenAPI ----------------------------------------------------------------------
+await caption('OpenAPI split into files: <b>$ref</b> resolved in the browser');
+await click(folder('orders-api'));
+await sleep(500);
+await click(folder('paths'));
+await sleep(500);
+await open('orders-api/openapi.yaml');
 await click(page.locator('#modes button[data-mode="preview"]'));
-await sleep(2500);
-await scrollPreview(520);
-await sleep(1200);
+await sleep(2800);
 const op = page.locator('.swagger-ui .opblock-summary').first();
 await click(op);
-await sleep(2000);
-await scrollPreview(900);
-await sleep(1800);
+await sleep(3000);
 await click(page.locator('#modes button[data-mode="split"]'));
 await sleep(500);
 
-// ---- 6. CSV --------------------------------------------------------------------------------
-await caption('CSV and TSV as <b>tables</b>');
-await open('petstore/endpoints.csv');
-await sleep(2400);
-
-// ---- 7. search -----------------------------------------------------------------------------
-await caption('Full-text search: <b>Ctrl/Cmd+K</b>, jump straight to the line');
-await page.keyboard.press('Control+k');
-await sleep(500);
-await typeText('pending', 110);
-await sleep(1400);
-await click(page.locator('#tree a.hit').first());
-await sleep(2200);
-await page.locator('#filter').fill('');
-await sleep(500);
-
-// ---- 8. status + lint ----------------------------------------------------------------------
-await caption('Status badges and filters: <b>status:draft</b>');
-await click(folder('use-cases'));
-await page.locator('#filter').focus();
-await typeText('status:draft', 85);
-await sleep(2200);
-await page.locator('#filter').fill('');
-await sleep(300);
+// ---- 7. lint -------------------------------------------------------------------------------
 await caption('Lint finds <b>TODOs, empty sections and broken links</b>');
 await page.locator('#filter').focus();
 await typeText('lint:', 120);
-await sleep(1500);
+await sleep(1600);
 await page.locator('#filter').fill('');
 await open('petstore/decisions.md');
-await sleep(800);
+await sleep(600);
 await click(page.locator('#lint'));
-await sleep(2800);
+await sleep(2600);
 await click(page.locator('#lint'));
 
-// ---- 9. git --------------------------------------------------------------------------------
+// ---- 8. git --------------------------------------------------------------------------------
 await caption('Review changes and <b>commit</b> from the browser');
 await click(page.locator('.git-row'));
 await sleep(900);
 await raise();
 await sleep(600);
-await typeText('Add petstore demo specs', 55);
+await typeText('Login: stricter lockout, argon2id', 55);
 await sleep(2000);
 await page.locator('#git-close').click({ force: true }).catch(() => {});
 await sleep(500);
 
-// ---- 10. theme -----------------------------------------------------------------------------
+// ---- 9. theme ------------------------------------------------------------------------------
 await caption('Light, dark or auto. <b>Everything stays on your machine.</b>');
 await open('petstore/README.md');
-await click(page.locator('#theme'));
-await sleep(500);
-await click(page.locator('#theme'));
-await sleep(500);
-if ((await page.evaluate(() => getComputedStyle(document.body).backgroundColor)) !== 'rgb(0, 0, 0)') {
-  // find the dark state: click until the page background is dark
-  for (let i = 0; i < 3; i++) {
-    const lum = await page.evaluate(() => {
-      const m = getComputedStyle(document.body).backgroundColor.match(/\d+/g).map(Number);
-      return (m[0] + m[1] + m[2]) / 3;
-    });
-    if (lum < 80) break;
-    await click(page.locator('#theme'));
-    await sleep(400);
-  }
+for (let i = 0; i < 3; i++) {
+  const lum = await page.evaluate(() => {
+    const m = getComputedStyle(document.body).backgroundColor.match(/\d+/g).map(Number);
+    return (m[0] + m[1] + m[2]) / 3;
+  });
+  if (lum < 80) break;
+  await click(page.locator('#theme'));
+  await sleep(500);
 }
 await scrollPreview(400);
-await sleep(2600);
+await sleep(2400);
 
-// ---- 11. outro -----------------------------------------------------------------------------
+// ---- 10. outro -----------------------------------------------------------------------------
 await caption(null);
 await showCard(`
   <img src="/logo-white.svg" alt="specli" />
@@ -349,11 +454,11 @@ const dur = (parseFloat(String(probe.stdout)) - 0.6 - 0.9).toFixed(2); // drop t
 mkdirSync(resolve(out, '..'), { recursive: true });
 const enc = spawnSync(
   'ffmpeg',
-  ['-y', '-ss', '0.6', '-t', String(dur), '-i', webm, '-vf', `scale=${W}:${H}:flags=lanczos,fps=30,format=yuv420p`, '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-movflags', '+faststart', '-an', out],
+  ['-y', '-ss', '0.6', '-t', String(dur), '-i', webm, '-vf', `scale=${W}:${H}:flags=lanczos,fps=30,format=yuv420p`, '-c:v', 'libx264', '-preset', 'veryslow', '-crf', '27', '-tune', 'stillimage', '-movflags', '+faststart', '-an', out],
   { stdio: 'inherit' },
 );
 if (enc.status !== 0) throw new Error('ffmpeg failed');
 const poster = out.replace(/\.mp4$/, '-poster.jpg');
-spawnSync('ffmpeg', ['-y', '-ss', '6', '-i', out, '-frames:v', '1', '-q:v', '3', poster], { stdio: 'ignore' });
+spawnSync('ffmpeg', ['-y', '-ss', '16', '-i', out, '-frames:v', '1', '-q:v', '3', poster], { stdio: 'ignore' });
 console.log('wrote', out);
 process.exit(0);

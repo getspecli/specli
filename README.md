@@ -2,6 +2,12 @@
 
 # specli
 
+[![Latest release](https://img.shields.io/github/v/release/getspecli/specli)](https://github.com/getspecli/specli/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/getspecli/specli/ci.yml?branch=main&label=CI)](https://github.com/getspecli/specli/actions/workflows/ci.yml)
+[![Downloads](https://img.shields.io/github/downloads/getspecli/specli/total)](https://github.com/getspecli/specli/releases)
+[![License: MIT](https://img.shields.io/github/license/getspecli/specli)](LICENSE)
+[![Homebrew](https://img.shields.io/badge/brew-getspecli%2Ftap%2Fspecli-orange)](#install)
+
 Browser viewer/editor for spec-driven design artifacts, started from the command line.
 Point it at a project directory and it serves every spec file it finds in one place: browse, read, search and edit.
 One self-contained binary, nothing else to install.

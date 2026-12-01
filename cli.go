@@ -19,8 +19,8 @@ relative links and the rules of .specli.yml) and exits 1 if there are findings.
 Options:
   --format text|json|github   Output format (default text). "github" prints
                               workflow annotations for GitHub Actions.
-  --include-hidden            Also check files in hidden folders (.kiro and .specify
-                              are always checked).
+  --include-hidden            Also check files in hidden folders (.kiro, .specify,
+                              .claude, .cursor and .github are always checked).
 `
 
 // runSubcommand handles "specli lint". It returns false if

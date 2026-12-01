@@ -55,8 +55,9 @@ Options:
   --no-open              Do not open the browser
   --readonly             Disable saving/creating files
   --include-data         Also list non-API .yaml/.yml/.json files (editor only)
-  --include-hidden       Also list files in hidden folders (.kiro and .specify are always listed;
-                         .git, node_modules and tool caches never). Env: SPECLI_INCLUDE_HIDDEN=1
+  --include-hidden       Also list files in hidden folders (.kiro, .specify, .claude, .cursor and
+                         .github are always listed; .git, node_modules and tool caches never).
+                         Env: SPECLI_INCLUDE_HIDDEN=1
   --plantuml-server URL  Optional: render PlantUML on a server instead of the built-in browser engine.
                          The endpoint must accept the diagram as POST body and return SVG
                          (Kroki: http://host:8000/plantuml/svg, plantuml-server: http://host:8080/svg).
