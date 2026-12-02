@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -226,6 +227,7 @@ type GitDiff struct {
 	Removed   int    `json:"removed"`
 	Binary    bool   `json:"binary,omitempty"`
 	Truncated bool   `json:"truncated,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 const maxDiffBytes = 1 << 20
@@ -235,20 +237,78 @@ const maxDiffBytes = 1 << 20
 // New files (untracked or added) are shown as all-added from their current content,
 // which also covers repositories without a first commit. read loads such a file.
 func (g *gitProbe) diff(rel string, read func(string) ([]byte, error)) (GitDiff, error) {
+	st, err := g.freshStatus()
+	if err != nil {
+		return GitDiff{}, err
+	}
+	kind, ok := st.Files[rel]
+	if !ok {
+		return GitDiff{}, fmt.Errorf("%s has no changes", rel)
+	}
+	return g.diffOne(st, rel, kind, read)
+}
+
+// Limits for diffAll: a review of a huge change set stays responsive.
+const (
+	maxReviewFiles = 300
+	maxReviewBytes = 8 << 20
+)
+
+// GitReview is the change of every changed file, in path order.
+type GitReview struct {
+	Files   []GitDiff `json:"files"`
+	Added   int       `json:"added"`
+	Removed int       `json:"removed"`
+	Omitted int       `json:"omitted,omitempty"` // changed files left out because of the limits
+}
+
+// diffAll returns the diffs of all changed files with one status lookup. Files beyond the
+// limits are counted in Omitted; a file whose diff cannot be built is listed with Error.
+func (g *gitProbe) diffAll(read func(string) ([]byte, error)) (GitReview, error) {
+	st, err := g.freshStatus()
+	if err != nil {
+		return GitReview{}, err
+	}
+	paths := make([]string, 0, len(st.Files))
+	for p := range st.Files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	rv := GitReview{Files: []GitDiff{}}
+	budget := maxReviewBytes
+	for i, p := range paths {
+		if i >= maxReviewFiles || budget <= 0 {
+			rv.Omitted = len(paths) - i
+			break
+		}
+		d, err := g.diffOne(st, p, st.Files[p], read)
+		if err != nil {
+			d.Path, d.Status, d.Error = p, st.Files[p], err.Error()
+		}
+		budget -= len(d.Diff)
+		rv.Added += d.Added
+		rv.Removed += d.Removed
+		rv.Files = append(rv.Files, d)
+	}
+	return rv, nil
+}
+
+// freshStatus bypasses the status cache, so a diff never answers for stale state.
+func (g *gitProbe) freshStatus() (GitStatus, error) {
 	if g.bin == "" {
-		return GitDiff{}, errors.New("git is not available")
+		return GitStatus{}, errors.New("git is not available")
 	}
 	g.mu.Lock()
 	g.at = time.Time{}
 	g.mu.Unlock()
 	st := g.status()
 	if !st.Repo {
-		return GitDiff{}, errors.New("not a git repository")
+		return st, errors.New("not a git repository")
 	}
-	kind, ok := st.Files[rel]
-	if !ok {
-		return GitDiff{}, fmt.Errorf("%s has no changes", rel)
-	}
+	return st, nil
+}
+
+func (g *gitProbe) diffOne(st GitStatus, rel, kind string, read func(string) ([]byte, error)) (GitDiff, error) {
 	d := GitDiff{Path: rel, Status: kind}
 	switch kind {
 	case "?", "A":

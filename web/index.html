@@ -89,6 +89,7 @@
   <dialog id="git-dlg" aria-labelledby="git-title">
     <form method="dialog" id="git-form" autocomplete="off">
       <h2 id="git-title">Changes <span id="git-branch"></span></h2>
+      <button type="button" id="git-review" class="gd-review" title="See every changed file as one diff, like a merge request">Review changes</button>
       <label class="gd-all"><input type="checkbox" id="git-all" /> <span id="git-count"></span></label>
       <div id="git-list" class="gd-list"></div>
       <textarea id="git-msg" rows="3" placeholder="Commit message" spellcheck="true"></textarea>
@@ -108,6 +109,23 @@
       <div class="nd-actions">
         <a id="diff-open" class="gd-open" hidden>Open file</a>
         <button type="button" id="diff-close">Close</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="rv-dlg" aria-labelledby="rv-title">
+    <div id="rv-form">
+      <div id="rv-head">
+        <h2 id="rv-title">Review changes <span id="rv-branch"></span></h2>
+        <span id="rv-stat"></span>
+        <span class="rv-tools">
+          <button type="button" id="rv-collapse">Collapse all</button>
+          <button type="button" id="rv-expand">Expand all</button>
+          <button type="button" id="rv-close">Close</button>
+        </span>
+      </div>
+      <div id="rv-main">
+        <nav id="rv-nav" aria-label="Changed files"></nav>
+        <div id="rv-files"></div>
       </div>
     </div>
   </dialog>

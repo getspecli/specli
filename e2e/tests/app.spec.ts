@@ -400,6 +400,47 @@ test('lists spec tool folders (.kiro), shows task progress and the diff of a cha
   await request.post('/api/delete', { data: { path: reqs } });
 });
 
+test('review of all changes shows every changed file as one diff', async ({ page, request }) => {
+  const g = await (await request.get('/api/git')).json();
+  test.skip(!g.repo, 'needs a git repository');
+  const a = 'review-a.md', b = 'review-b.md';
+  const put = (path: string, content: string) => request.put('/api/file?path=' + path, { data: { content, baseMtime: '', eol: 'lf' } });
+  await put(a, '# A\n\nfirst file line\n');
+  await put(b, '# B\n\nsecond file line\n');
+  await page.goto('/');
+
+  await page.locator('#foot .git-row').click();
+  await page.locator('#git-review').click();
+  await expect(page.locator('#rv-dlg')).toBeVisible();
+
+  // both files are in one scrolling page, with their diffs expanded
+  const cardA = page.locator('.rv-file', { has: page.locator(`.rv-path:text("${a}")`) });
+  const cardB = page.locator('.rv-file', { has: page.locator(`.rv-path:text("${b}")`) });
+  await expect(cardA.locator('.df-add')).toHaveCount(3);
+  await expect(cardB).toContainText('second file line');
+  await expect(page.locator('#rv-stat')).toContainText('files');
+  await expect(page.locator(`#rv-nav .rv-nav-row[data-path="${b}"]`)).toBeVisible();
+
+  // marking a file as viewed collapses it; the other stays open
+  await cardA.locator('.rv-viewed input').check();
+  await expect(cardA).toHaveClass(/collapsed/);
+  await expect(cardB).not.toHaveClass(/collapsed/);
+  await page.locator('#rv-expand').click();
+  await expect(cardA).not.toHaveClass(/collapsed/);
+  await page.locator('#rv-collapse').click();
+  await expect(cardB).toHaveClass(/collapsed/);
+
+  // the view follows changes on disk
+  await put(b, '# B\n\nsecond file changed again\n');
+  await page.locator('#rv-expand').click();
+  await expect(cardB).toContainText('second file changed again', { timeout: 10000 });
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#rv-dlg')).toBeHidden();
+  await request.post('/api/delete', { data: { path: a } });
+  await request.post('/api/delete', { data: { path: b } });
+});
+
 test('outline, word count and folding sections of a Markdown file', async ({ page, request }) => {
   const path = 'longdoc.md';
   const content = '---\nstatus: draft\n---\n# Long doc\n\nIntro with five words.\n\n## First\n\nOne two three.\n\n### Detail\n\nFour five six seven.\n\n## Second\n\nEight nine.\n\n```\ncode is not counted\n```\n';

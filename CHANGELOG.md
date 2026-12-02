@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.1
+- Review all changes: the changes dialog has a **Review all changes** button that opens every changed file as one scrolling diff, like a merge request review. It has a file list with +/- counts, sticky file headers, Collapse all / Expand all, a "Viewed" mark per file that collapses it, and refreshes while you edit. Large diffs and deleted files start collapsed. New read-only endpoint `GET /api/git/review` (at most 300 files and 8 MB; the rest is reported as omitted).
+
 ## 0.8.0
 - Spec tool folders: `.kiro` (Kiro) and `.specify` (spec-kit) are listed even though they are hidden, so their specs, steering files and constitution show up without a flag. New `--include-hidden` (`SPECLI_INCLUDE_HIDDEN=1`, also for `specli lint`) lists every hidden folder; `.git`, `node_modules` and tool caches (`.venv`, `.cache`, `.idea`, …) are never listed. Hidden file names such as `.env` stay inaccessible.
 - Task progress: `- [ ]` / `- [x]` items (also numbered, nested or with `*`/`+`; code blocks are ignored) are counted per Markdown file and shown as a `done/total` chip in the sidebar, summed on folders and in the toolbar. Filter with `tasks:`, `tasks:open` or `tasks:done`.

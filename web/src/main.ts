@@ -1629,6 +1629,9 @@ function updateGitDialogState() {
 function renderGitDialog() {
   if (!git) return;
   gitDlg.branch.textContent = git.branch ? `on ${git.branch}` : '';
+  const reviewBtn = $<HTMLButtonElement>('git-review');
+  reviewBtn.disabled = !git.changed;
+  reviewBtn.textContent = git.changed ? `Review all ${git.changed} change${git.changed === 1 ? '' : 's'}` : 'Review changes';
   const entries = Object.entries(git.files ?? {}).sort(([a], [b]) => a.localeCompare(b));
   for (const p of gitUnchecked) if (!git.files?.[p]) gitUnchecked.delete(p);
   gitDlg.list.replaceChildren(...entries.map(([p, k]) => {
@@ -1739,6 +1742,7 @@ async function refreshGit() {
   if (JSON.stringify(git.files ?? {}) !== before) renderTree();
   updateDiffButton();
   if (gitDlg.dlg.open) renderGitDialog();
+  if (rv.dlg.open) reloadReviewSoon();
 }
 const refreshGitSoon = debounce(() => void refreshGit(), 400);
 
@@ -1862,6 +1866,176 @@ diffBtn.addEventListener('click', () => { if (doc) void openDiff(doc.path); });
 diffDlg.close.addEventListener('click', () => diffDlg.dlg.close());
 diffDlg.open.addEventListener('click', () => { diffDlg.dlg.close(); if (gitDlg.dlg.open) gitDlg.dlg.close(); });
 diffDlg.dlg.addEventListener('click', (e) => { if (e.target === diffDlg.dlg) diffDlg.dlg.close(); });
+
+// ---------- review of all changes (like a merge request) ----------
+
+interface ReviewData { files: (GitDiff & { error?: string })[]; added: number; removed: number; omitted?: number; error?: string }
+
+const rv = {
+  dlg: $<HTMLDialogElement>('rv-dlg'), branch: $('rv-branch'), stat: $('rv-stat'), nav: $('rv-nav'), files: $('rv-files'),
+  close: $('rv-close'), collapse: $('rv-collapse'), expand: $('rv-expand'),
+};
+const rvBigLines = 400; // files with a longer diff start collapsed
+// "Viewed" marks, remembered per file until its diff changes
+const rvViewed = new Map<string, string>();
+const rvOpen = new Map<string, boolean>(); // manual fold state, kept across refreshes
+
+const rvSig = (d: GitDiff) => `${d.status}:${d.added}:${d.removed}:${d.diff.length}`;
+function statSpans(added: number, removed: number): HTMLElement[] {
+  const a = document.createElement('span'); a.className = 'df-add-n'; a.textContent = `+${added}`;
+  const r = document.createElement('span'); r.className = 'df-del-n'; r.textContent = `−${removed}`;
+  return [a, r];
+}
+
+function rvFill(card: HTMLElement, d: ReviewData['files'][number]) {
+  const body = card.querySelector<HTMLElement>('.rv-body')!;
+  if (body.dataset.filled) return;
+  body.dataset.filled = '1';
+  const note = (t: string) => { const n = document.createElement('div'); n.className = 'rv-note'; n.textContent = t; return n; };
+  if (d.error) { body.replaceChildren(note(d.error)); return; }
+  if (d.binary) { body.replaceChildren(note('Binary file changed.')); return; }
+  if (!d.diff.trim()) { body.replaceChildren(note(d.from ? 'Renamed, content unchanged.' : d.status === 'D' ? 'File deleted.' : 'No content changes.')); return; }
+  const rows = parseDiff(d.diff).map(diffRow);
+  if (d.truncated) { const t = document.createElement('div'); t.className = 'df-row df-meta'; t.textContent = 'Diff truncated (file too large).'; rows.push(t); }
+  body.replaceChildren(...rows);
+}
+
+function rvCard(d: ReviewData['files'][number], idx: number): HTMLElement {
+  const card = document.createElement('section');
+  card.className = 'rv-file';
+  card.id = 'rv-f' + idx;
+  const sig = rvSig(d);
+  const lines = d.added + d.removed;
+  const viewed = rvViewed.get(d.path) === sig;
+  const manual = rvOpen.get(d.path);
+  const open = manual ?? (!viewed && d.status !== 'D' && lines <= rvBigLines);
+  card.classList.toggle('collapsed', !open);
+
+  const head = document.createElement('header');
+  const fold = document.createElement('button');
+  fold.type = 'button'; fold.className = 'rv-fold'; fold.textContent = '▾'; fold.title = 'Collapse or expand';
+  fold.setAttribute('aria-expanded', String(open));
+  const m = document.createElement('span');
+  m.className = 'git git-' + d.status.replace('?', 'u');
+  m.textContent = d.status === '?' ? 'U' : d.status;
+  m.title = gitLabels[d.status] ?? 'Changed';
+  const path = document.createElement('span');
+  path.className = 'rv-path';
+  path.textContent = d.path;
+  if (d.from) { const f = document.createElement('span'); f.className = 'rv-from'; f.textContent = `  ← ${d.from}`; path.append(f); }
+  head.append(fold, m, path, ...statSpans(d.added, d.removed));
+  if (d.status !== 'D' && files.some((f) => f.path === d.path)) {
+    const a = document.createElement('a');
+    a.href = hashFor(d.path); a.className = 'gd-open'; a.textContent = 'open';
+    a.addEventListener('click', () => rv.dlg.close());
+    head.append(a);
+  }
+  const vl = document.createElement('label');
+  vl.className = 'rv-viewed'; vl.title = 'Mark as viewed (collapses the file)';
+  const cb = document.createElement('input');
+  cb.type = 'checkbox'; cb.checked = viewed;
+  vl.append(cb, 'Viewed');
+  head.append(vl);
+
+  const body = document.createElement('div');
+  body.className = 'rv-body';
+  card.append(head, body);
+  if (open) rvFill(card, d);
+
+  const setOpen = (v: boolean) => {
+    card.classList.toggle('collapsed', !v);
+    fold.setAttribute('aria-expanded', String(v));
+    rvOpen.set(d.path, v);
+    if (v) rvFill(card, d);
+  };
+  fold.addEventListener('click', () => setOpen(card.classList.contains('collapsed')));
+  head.addEventListener('dblclick', (e) => { if ((e.target as HTMLElement).closest('a,label,button')) return; setOpen(card.classList.contains('collapsed')); });
+  cb.addEventListener('change', () => {
+    if (cb.checked) rvViewed.set(d.path, sig); else rvViewed.delete(d.path);
+    rv.nav.querySelector(`[data-path="${CSS.escape(d.path)}"]`)?.classList.toggle('viewed', cb.checked);
+    setOpen(!cb.checked);
+  });
+  (card as HTMLElement & { fill?: () => void }).fill = () => rvFill(card, d);
+  return card;
+}
+
+function renderReview(r: ReviewData) {
+  rv.branch.textContent = git?.branch ? `on ${git.branch}` : '';
+  const sum = document.createElement('span');
+  sum.textContent = `${r.files.length} file${r.files.length === 1 ? '' : 's'}`;
+  rv.stat.replaceChildren(sum, ...statSpans(r.added, r.removed));
+  for (const p of [...rvViewed.keys()]) if (!r.files.some((f) => f.path === p)) rvViewed.delete(p);
+  for (const p of [...rvOpen.keys()]) if (!r.files.some((f) => f.path === p)) rvOpen.delete(p);
+
+  rv.nav.replaceChildren(...r.files.map((d, i) => {
+    const a = document.createElement('a');
+    a.className = 'rv-nav-row'; a.href = '#rv-f' + i; a.dataset.path = d.path; a.title = d.path;
+    a.classList.toggle('viewed', rvViewed.get(d.path) === rvSig(d));
+    const m = document.createElement('span');
+    m.className = 'git git-' + d.status.replace('?', 'u');
+    m.textContent = d.status === '?' ? 'U' : d.status;
+    const nm = document.createElement('span');
+    nm.className = 'rv-nav-name';
+    const b = document.createElement('bdi'); b.textContent = d.path; nm.append(b);
+    const n = document.createElement('span');
+    n.className = 'rv-nav-n'; n.textContent = `+${d.added} −${d.removed}`;
+    a.append(m, nm, n);
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      const card = document.getElementById('rv-f' + i) as (HTMLElement & { fill?: () => void }) | null;
+      if (!card) return;
+      if (card.classList.contains('collapsed')) { card.classList.remove('collapsed'); rvOpen.set(d.path, true); card.fill?.(); }
+      rv.files.scrollTo({ top: card.offsetTop - rv.files.offsetTop - 4 });
+    });
+    return a;
+  }));
+
+  const cards: HTMLElement[] = r.files.map(rvCard);
+  if (r.omitted) {
+    const more = document.createElement('p');
+    more.className = 'rv-more';
+    more.textContent = `${r.omitted} more changed file${r.omitted === 1 ? '' : 's'} not shown. Use the changes dialog to open them one by one.`;
+    cards.push(more);
+  }
+  if (!cards.length) { const c = document.createElement('p'); c.className = 'rv-msg'; c.textContent = 'Working tree clean.'; cards.push(c); }
+  const top = rv.files.scrollTop;
+  rv.files.replaceChildren(...cards);
+  rv.files.scrollTop = top;
+}
+
+let rvLoading = false;
+async function loadReview() {
+  if (rvLoading) return;
+  rvLoading = true;
+  const r = await api<ReviewData>('/api/git/review');
+  rvLoading = false;
+  if (!rv.dlg.open) return;
+  if (!r.ok) { rv.files.textContent = r.data?.error ?? 'Could not load the changes.'; rv.nav.replaceChildren(); return; }
+  renderReview(r.data);
+}
+function openReview() {
+  if (gitDlg.dlg.open) gitDlg.dlg.close();
+  rv.files.textContent = 'Loading…';
+  rv.nav.replaceChildren();
+  rv.stat.replaceChildren();
+  if (!rv.dlg.open) rv.dlg.showModal();
+  void loadReview();
+}
+const reloadReviewSoon = debounce(() => { if (rv.dlg.open) void loadReview(); }, 600);
+function setAllFolds(open: boolean) {
+  rv.files.querySelectorAll<HTMLElement & { fill?: () => void }>('.rv-file').forEach((c, i) => {
+    c.classList.toggle('collapsed', !open);
+    c.querySelector('.rv-fold')?.setAttribute('aria-expanded', String(open));
+    const p = rv.nav.children[i] instanceof HTMLElement ? (rv.nav.children[i] as HTMLElement).dataset.path : undefined;
+    if (p) rvOpen.set(p, open);
+    if (open) c.fill?.();
+  });
+}
+$('git-review').addEventListener('click', openReview);
+rv.close.addEventListener('click', () => rv.dlg.close());
+rv.collapse.addEventListener('click', () => setAllFolds(false));
+rv.expand.addEventListener('click', () => setAllFolds(true));
+rv.dlg.addEventListener('click', (e) => { if (e.target === rv.dlg) rv.dlg.close(); });
 
 interface SettingsData {
   path: string; builtin: string[]; aliases: Record<string, string[]>; allowed: string[];

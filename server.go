@@ -58,6 +58,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/git", s.handleGit)
 	mux.HandleFunc("/api/git/commit", s.handleGitCommit)
 	mux.HandleFunc("/api/git/diff", s.handleGitDiff)
+	mux.HandleFunc("/api/git/review", s.handleGitReview)
 	mux.HandleFunc("/api/files", s.handleFiles)
 	mux.HandleFunc("/api/file", s.handleFile)
 	mux.HandleFunc("/api/lint", s.handleLint)
@@ -208,6 +209,19 @@ func (s *Server) handleGit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.git.status())
 }
 
+func (s *Server) readForDiff(p string) ([]byte, error) {
+	full, err := s.resolve(p)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, maxDiffBytes+1))
+}
+
 // handleGitDiff returns the change of one file against HEAD (read-only).
 func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 	rel := r.URL.Query().Get("path")
@@ -215,23 +229,22 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, "path is required")
 		return
 	}
-	d, err := s.git.diff(rel, func(p string) ([]byte, error) {
-		full, err := s.resolve(p)
-		if err != nil {
-			return nil, err
-		}
-		f, err := os.Open(full)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
-		return io.ReadAll(io.LimitReader(f, maxDiffBytes+1))
-	})
+	d, err := s.git.diff(rel, s.readForDiff)
 	if err != nil {
 		httpErr(w, 400, err.Error())
 		return
 	}
 	writeJSON(w, 200, d)
+}
+
+// handleGitReview returns the changes of all changed files against HEAD (read-only).
+func (s *Server) handleGitReview(w http.ResponseWriter, r *http.Request) {
+	rv, err := s.git.diffAll(s.readForDiff)
+	if err != nil {
+		httpErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, rv)
 }
 
 func (s *Server) handleGitCommit(w http.ResponseWriter, r *http.Request) {
