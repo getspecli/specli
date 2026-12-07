@@ -12,9 +12,9 @@ Browser viewer/editor for spec-driven design artifacts, started from the command
 Point it at a project directory and it serves every spec file it finds in one place: browse, read, search and edit.
 One self-contained binary, nothing else to install.
 
-[![specli demo: browsing a project, editing a diagram, Swagger UI, search, lint and git](docs/demo-poster.jpg)](docs/demo.mp4)
+[![specli demo: browsing a project, editing a diagram, Swagger UI, BPMN, DMN, Gherkin, lint, review and git](docs/demo-poster.jpg)](docs/demo.mp4)
 
-<sub>Click for the 90 second demo video.</sub>
+<sub>Click for the 2.5 minute demo video, or see the [one minute update video](docs/update.mp4) for what is new in 0.9.</sub>
 
 ## What it does
 
