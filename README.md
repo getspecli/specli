@@ -79,7 +79,7 @@ One self-contained binary, nothing else to install.
 - **Safe saving:** writes are atomic, concurrent changes on disk are detected, CRLF line endings are preserved.
 - **Local only:** binds to `127.0.0.1`, paths are confined to the served directory, and diagrams are rendered in the
   browser so their text never leaves your machine. A non-loopback `--host` forces `--readonly`.
-- YAML/JSON files are listed only if they contain a top-level `openapi:`, `swagger:` or `asyncapi:` key, unless `--include-data`.
+- YAML/JSON files are listed only if they contain a top-level `openapi:`, `swagger:`, `asyncapi:` or `$schema` key (or are named `*.schema.json`), unless `--include-data`.
   Hidden folders are skipped, except `.kiro`, `.specify`, `.claude`, `.cursor` and `.github` (where Kiro, spec-kit and other agent tools keep their files); `--include-hidden` lists all of them. `.git`, `node_modules` and tool caches such as `.venv` are never listed.
 
 ## Install

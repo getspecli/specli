@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
+- Fix: a context menu opened right after closing a dialog could vanish immediately.
 - DMN: `.dmn` files open in a visual modeler (dmn-js) with the decision requirements diagram and decision tables, synced with the XML. Read-only with `--readonly`.
 - Graphviz DOT: `.dot` / `.gv` files and ```` ```dot ```` / ```` ```graphviz ```` blocks and `![](x.dot)` embeds in Markdown render in the browser (Viz.js), with syntax errors shown.
 - draw.io: `.drawio`/`.dio` files (plain or compressed, multiple pages) render as read-only diagrams; shapes beyond the common set fall back to boxes.

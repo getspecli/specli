@@ -1398,7 +1398,8 @@ menu.hidden = true;
 document.body.append(menu);
 const hideMenu = () => { menu.hidden = true; };
 document.addEventListener('click', hideMenu);
-document.addEventListener('scroll', hideMenu, true);
+// a dialog that has just closed fires a late scroll event; it must not close a menu opened right after
+document.addEventListener('scroll', (e) => { if (!(e.target instanceof HTMLDialogElement)) hideMenu(); }, true);
 window.addEventListener('blur', hideMenu);
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideMenu(); });
 
