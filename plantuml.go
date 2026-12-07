@@ -60,7 +60,7 @@ func (p *PlantUML) Describe() string {
 	case "local":
 		return "local (" + strings.Join(p.cmd[:1], " ") + ")"
 	}
-	return "built-in engine (runs in the browser, no Java needed)"
+	return "built-in"
 }
 
 func (p *PlantUML) Render(ctx context.Context, src []byte) ([]byte, error) {
