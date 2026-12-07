@@ -7,6 +7,7 @@ import { StateEffect, StateField } from '@codemirror/state';
 import { markdown } from '@codemirror/lang-markdown';
 import { yaml } from '@codemirror/lang-yaml';
 import { json } from '@codemirror/lang-json';
+import { xml } from '@codemirror/lang-xml';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { Marked, type Tokens } from 'marked';
 import DOMPurify from 'dompurify';
@@ -15,11 +16,16 @@ import { detectDelimiter, parseCsv } from './csv';
 import { renderAsyncApi } from './asyncapi';
 import { bundleRefs } from './refs';
 import { analyze, readMinutes, type Heading } from './outline';
-import { renderMermaid, renderPlantumlInBrowser, type DiagramResult } from './diagrams';
+import { mountBpmn, type ModelHandle } from './bpmn';
+import { renderGherkin } from './gherkin';
+import { renderJsonSchema } from './jsonschema';
+import { renderDrawio } from './drawio';
+import { renderExcalidraw } from './excalidraw';
+import { renderDot, renderMermaid, renderPlantumlInBrowser, type DiagramResult } from './diagrams';
 
 // ---------- types & state ----------
 
-type Kind = 'markdown' | 'plantuml' | 'mermaid' | 'csv' | 'openapi' | 'asyncapi' | 'data';
+type Kind = 'markdown' | 'plantuml' | 'mermaid' | 'bpmn' | 'dmn' | 'dot' | 'drawio' | 'excalidraw' | 'gherkin' | 'jsonschema' | 'csv' | 'openapi' | 'asyncapi' | 'data';
 type Mode = 'edit' | 'split' | 'preview';
 
 interface FileInfo { path: string; kind: Kind; size: number; mtime: string; status?: string; lint?: number; tasks?: number; tasksDone?: number; words?: number; group?: string }
@@ -66,8 +72,10 @@ const enc = (p: string) => encodeURIComponent(p);
 const extOf = (p: string) => (p.match(/\.[^./]+$/)?.[0] ?? '').toLowerCase();
 const isPuml = (p: string) => ['.puml', '.plantuml', '.pu', '.iuml', '.wsd'].includes(extOf(p));
 const isMermaid = (p: string) => ['.mmd', '.mermaid'].includes(extOf(p));
-type DiagramKind = 'plantuml' | 'mermaid';
-const diagramKindOf = (p: string): DiagramKind | null => (isPuml(p) ? 'plantuml' : isMermaid(p) ? 'mermaid' : null);
+const isDot = (p: string) => ['.dot', '.gv'].includes(extOf(p));
+const isDrawio = (p: string) => ['.drawio', '.dio'].includes(extOf(p));
+type DiagramKind = 'plantuml' | 'mermaid' | 'dot' | 'drawio' | 'excalidraw';
+const diagramKindOf = (p: string): DiagramKind | null => (isPuml(p) ? 'plantuml' : isMermaid(p) ? 'mermaid' : isDot(p) ? 'dot' : isDrawio(p) ? 'drawio' : extOf(p) === '.excalidraw' ? 'excalidraw' : null);
 const isImage = (p: string) => ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'].includes(extOf(p));
 const debounce = <A extends unknown[]>(fn: (...a: A) => void, ms: number) => {
   let t: number | undefined;
@@ -119,6 +127,8 @@ function languageFor(path: string): Extension {
     case '.md': case '.markdown': return markdown();
     case '.yaml': case '.yml': return yaml();
     case '.json': return json();
+    case '.bpmn': case '.dmn': case '.drawio': case '.dio': return xml();
+    case '.excalidraw': return json();
     default: return [];
   }
 }
@@ -293,7 +303,7 @@ async function diagramSvg(kind: DiagramKind, src: string): Promise<DiagramResult
   const key = kind + '\0' + src;
   const cached = diagramCache.get(key);
   if (cached) return cached;
-  const res = kind === 'mermaid' ? await renderMermaid(src) : await plantumlSvg(src);
+  const res = kind === 'mermaid' ? await renderMermaid(src) : kind === 'dot' ? await renderDot(src) : kind === 'drawio' ? await renderDrawio(src) : kind === 'excalidraw' ? renderExcalidraw(src) : await plantumlSvg(src);
   if (res.ok) {
     if (diagramCache.size > 100) diagramCache.clear();
     diagramCache.set(key, res);
@@ -381,7 +391,7 @@ function openDiagramZoom(svgSrc: SVGElement) {
 
 els.pvBody.addEventListener('click', (e) => {
   const page = (e.target as HTMLElement).closest('.uml-page');
-  const svg = page?.querySelector('svg');
+  const svg = page && ((e.target as Element).closest('svg') ?? page.querySelector('svg')); // draw.io files may hold several pages
   if (svg) openDiagramZoom(svg);
 });
 
@@ -398,7 +408,7 @@ const marked = new Marked({
   renderer: {
     code({ text, lang }: Tokens.Code) {
       const l = (lang ?? '').split(/\s+/)[0].toLowerCase();
-      const dk: DiagramKind | null = l === 'plantuml' || l === 'puml' ? 'plantuml' : l === 'mermaid' ? 'mermaid' : null;
+      const dk: DiagramKind | null = l === 'plantuml' || l === 'puml' ? 'plantuml' : l === 'mermaid' ? 'mermaid' : l === 'dot' || l === 'graphviz' ? 'dot' : null;
       if (dk) return `<div class="uml" data-idx="${umlBlocks.push({ kind: dk, text }) - 1}"></div>`;
       return `<pre><code>${esc(text)}</code></pre>\n`;
     },
@@ -771,6 +781,73 @@ function renderCsv(text: string, path: string) {
   els.pvBody.replaceChildren(box);
 }
 
+// ---------- BPMN ----------
+
+let modelView: { handle: ModelHandle; box: HTMLElement; path: string } | null = null;
+
+function dropModel() {
+  modelView?.handle.destroy();
+  modelView = null;
+}
+
+// Canvas edits are written back into the text editor; the resulting preview refresh then
+// sees identical XML and leaves the canvas (and its selection/undo stack) alone.
+function modelEdited(xml: string) {
+  if (!doc || xml === view.state.doc.toString()) return;
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: xml } });
+}
+
+async function renderModel(kind: 'bpmn' | 'dmn', text: string, seq: number) {
+  if (!doc) return;
+  const cur = modelView;
+  if (cur && cur.path === doc.path && els.pvBody.contains(cur.box)) {
+    if (cur.handle.xml === text) return;
+    try {
+      await cur.handle.load(text);
+      if (seq === renderSeq) setPreviewError(null);
+    } catch (e) {
+      if (seq === renderSeq) setPreviewError(String((e as Error).message));
+    }
+    return;
+  }
+  dropModel();
+  const box = document.createElement('div');
+  box.className = kind === 'dmn' ? 'bpmn-box dmn-box' : 'bpmn-box';
+  els.pvBody.className = '';
+  els.pvBody.replaceChildren(box);
+  setPreviewError(null);
+  try {
+    const opts = { readonly: info.readonly, onChange: modelEdited };
+    const handle = kind === 'dmn' ? await (await import('./dmn')).mountDmn(box, text, opts) : await mountBpmn(box, text, opts);
+    if (seq !== renderSeq || !els.pvBody.contains(box)) { handle.destroy(); return; }
+    modelView = { handle, box, path: doc.path };
+  } catch (e) {
+    box.remove();
+    if (seq === renderSeq) setPreviewError(String((e as Error).message));
+  }
+}
+
+// ---------- JSON Schema ----------
+
+async function renderJsonSchemaDoc(text: string, path: string, seq: number) {
+  let spec: unknown;
+  try {
+    spec = loadYaml(text);
+  } catch (e) {
+    setPreviewError('Parse error: ' + (e as Error).message);
+    return;
+  }
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+    setPreviewError('Document is not a JSON Schema object');
+    return;
+  }
+  const bundled = await withFileRefs(spec, path);
+  if (seq !== renderSeq) return;
+  setPreviewError(bundled.problems.length ? 'Unresolved references:\n' + bundled.problems.join('\n') : null);
+  els.pvBody.className = '';
+  els.pvBody.replaceChildren(renderJsonSchema(bundled.spec as Record<string, unknown>));
+}
+
 // ---------- preview dispatch ----------
 
 async function renderPreview() {
@@ -778,17 +855,25 @@ async function renderPreview() {
   const seq = ++renderSeq;
   const text = view.state.doc.toString();
   const { kind, path } = doc;
+  if (kind !== 'bpmn' && kind !== 'dmn') dropModel();
   if (kind !== 'openapi') { swagger = null; swaggerFor = null; }
-  if (kind !== 'openapi' && kind !== 'asyncapi') setPreviewError(null);
+  if (kind !== 'openapi' && kind !== 'asyncapi' && kind !== 'jsonschema' && kind !== 'bpmn' && kind !== 'dmn') setPreviewError(null);
   if (kind === 'markdown') {
     renderMarkdown(text, path, seq);
-  } else if (kind === 'plantuml' || kind === 'mermaid') {
+  } else if (kind === 'plantuml' || kind === 'mermaid' || kind === 'dot' || kind === 'drawio' || kind === 'excalidraw') {
     els.pvBody.className = '';
     const box = document.createElement('div');
     box.className = 'uml';
     box.textContent = 'Rendering…';
     els.pvBody.replaceChildren(box);
     await fillDiagram(box, kind, text, seq);
+  } else if (kind === 'bpmn' || kind === 'dmn') {
+    await renderModel(kind, text, seq);
+  } else if (kind === 'gherkin') {
+    els.pvBody.className = '';
+    els.pvBody.replaceChildren(renderGherkin(text));
+  } else if (kind === 'jsonschema') {
+    await renderJsonSchemaDoc(text, path, seq);
   } else if (kind === 'csv') {
     renderCsv(text, path);
   } else if (kind === 'openapi') {
@@ -801,7 +886,7 @@ const schedulePreview = debounce(() => void renderPreview(), 350);
 
 // ---------- file tree ----------
 
-const kindBadge: Record<Kind, string> = { markdown: 'MD', plantuml: 'UML', mermaid: 'MMD', csv: 'CSV', openapi: 'API', asyncapi: 'ASY', data: 'DAT' };
+const kindBadge: Record<Kind, string> = { markdown: 'MD', plantuml: 'UML', mermaid: 'MMD', bpmn: 'BPM', dmn: 'DMN', dot: 'DOT', drawio: 'DRW', excalidraw: 'EXC', gherkin: 'GHK', jsonschema: 'SCH', csv: 'CSV', openapi: 'API', asyncapi: 'ASY', data: 'DAT' };
 
 interface TreeNode { name: string; path: string; dirs: Map<string, TreeNode>; files: FileInfo[] }
 
@@ -1087,7 +1172,7 @@ function renderTree() {
       els.tree.append(det);
     }
     renderNode(buildTree(files.filter((f) => !f.group)), els.tree);
-    if (!files.length) els.tree.textContent = 'No Markdown, PlantUML, Mermaid, CSV or OpenAPI files found.';
+    if (!files.length) els.tree.textContent = 'No spec files found (Markdown, diagrams, CSV, API or schema files).';
   }
 }
 
@@ -1428,6 +1513,7 @@ async function openFile(path: string) {
   applyMode();
   renderTree();
   setPreviewError(null);
+  if (kind !== 'bpmn' && kind !== 'dmn') dropModel();
   if (kind !== 'openapi') { swagger = null; swaggerFor = null; }
   restoreScroll(path);
   void renderPreview();
@@ -1464,10 +1550,64 @@ async function save(force = false) {
 els.save.addEventListener('click', () => void save());
 
 interface NewType { id: string; label: string; ext: string; hint: string; template: (name: string) => string }
+const bpmnTemplate = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Definitions_1" targetNamespace="http://bpmn.io/schema/bpmn">
+  <bpmn:process id="Process_1" isExecutable="false">
+    <bpmn:startEvent id="StartEvent_1" name="Start">
+      <bpmn:outgoing>Flow_1</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:endEvent id="EndEvent_1" name="End">
+      <bpmn:incoming>Flow_1</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_1" sourceRef="StartEvent_1" targetRef="EndEvent_1" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="BPMNDiagram_1">
+    <bpmndi:BPMNPlane id="BPMNPlane_1" bpmnElement="Process_1">
+      <bpmndi:BPMNShape id="StartEvent_1_di" bpmnElement="StartEvent_1">
+        <dc:Bounds x="152" y="102" width="36" height="36" />
+        <bpmndi:BPMNLabel><dc:Bounds x="158" y="145" width="24" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="EndEvent_1_di" bpmnElement="EndEvent_1">
+        <dc:Bounds x="312" y="102" width="36" height="36" />
+        <bpmndi:BPMNLabel><dc:Bounds x="320" y="145" width="20" height="14" /></bpmndi:BPMNLabel>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Flow_1_di" bpmnElement="Flow_1">
+        <di:waypoint x="188" y="120" />
+        <di:waypoint x="312" y="120" />
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
+`;
+const dmnTemplate = `<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" xmlns:dmndi="https://www.omg.org/spec/DMN/20191111/DMNDI/" xmlns:dc="http://www.omg.org/spec/DMN/20180521/DC/" id="Definitions_1" name="Decision" namespace="http://camunda.org/schema/1.0/dmn">
+  <decision id="Decision_1" name="Decision 1">
+    <decisionTable id="DecisionTable_1">
+      <input id="Input_1" label="Input">
+        <inputExpression id="InputExpression_1" typeRef="string"><text></text></inputExpression>
+      </input>
+      <output id="Output_1" label="Output" typeRef="string" />
+    </decisionTable>
+  </decision>
+  <dmndi:DMNDI>
+    <dmndi:DMNDiagram id="DMNDiagram_1">
+      <dmndi:DMNShape id="DMNShape_1" dmnElementRef="Decision_1">
+        <dc:Bounds height="80" width="180" x="160" y="100" />
+      </dmndi:DMNShape>
+    </dmndi:DMNDiagram>
+  </dmndi:DMNDI>
+</definitions>
+`;
+const gherkinTemplate = (n: string) => `Feature: ${n}\n  As a user\n  I want to ...\n  So that ...\n\n  Scenario: Example\n    Given a precondition\n    When something happens\n    Then an outcome is expected\n`;
 const newTypes: NewType[] = [
   { id: 'md', label: 'Markdown', ext: '.md', hint: 'Notes, specs, docs', template: (n) => `# ${n}\n\n` },
   { id: 'puml', label: 'PlantUML', ext: '.puml', hint: 'UML diagram', template: () => '@startuml\n\n@enduml\n' },
   { id: 'mmd', label: 'Mermaid', ext: '.mmd', hint: 'Flowchart, sequence, ...', template: () => 'flowchart TD\n  A[Start] --> B[End]\n' },
+  { id: 'bpmn', label: 'BPMN', ext: '.bpmn', hint: 'Business process model', template: () => bpmnTemplate },
+  { id: 'dmn', label: 'DMN', ext: '.dmn', hint: 'Decision tables and models', template: () => dmnTemplate },
+  { id: 'dot', label: 'Graphviz DOT', ext: '.dot', hint: 'Graph description', template: () => 'digraph G {\n  rankdir=LR;\n  A -> B;\n}\n' },
+  { id: 'feature', label: 'Gherkin', ext: '.feature', hint: 'BDD scenarios', template: gherkinTemplate },
+  { id: 'jsonschema', label: 'JSON Schema', ext: '.schema.json', hint: 'Data contract (JSON)', template: (n) => `{\n  "$schema": "https://json-schema.org/draft/2020-12/schema",\n  "title": ${JSON.stringify(n)},\n  "type": "object",\n  "properties": {},\n  "required": []\n}\n` },
   { id: 'csv', label: 'CSV', ext: '.csv', hint: 'Comma-separated table', template: () => 'name,description\n' },
   { id: 'tsv', label: 'TSV', ext: '.tsv', hint: 'Tab-separated table', template: () => 'name\tdescription\n' },
   { id: 'openapi', label: 'OpenAPI', ext: '.yaml', hint: 'REST API (YAML)', template: (n) => `openapi: 3.0.3\ninfo:\n  title: ${n}\n  version: 0.1.0\npaths: {}\n` },
@@ -1564,7 +1704,7 @@ function connectEvents() {
       // A diagram referenced from an open Markdown file may have changed.
       if (doc?.kind === 'markdown' && diagramKindOf(ev.path)) { diagramCache.clear(); schedulePreview(); }
       // ... or a fragment an OpenAPI/AsyncAPI document refers to
-      if ((doc?.kind === 'openapi' || doc?.kind === 'asyncapi') && refDeps.has(ev.path)) void refreshFiles().then(() => schedulePreview());
+      if ((doc?.kind === 'openapi' || doc?.kind === 'asyncapi' || doc?.kind === 'jsonschema') && refDeps.has(ev.path)) void refreshFiles().then(() => schedulePreview());
       return;
     }
     if (ev.op === 'removed') {

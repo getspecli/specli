@@ -12,3 +12,5 @@ declare module '*?url' {
 declare module '@plantuml/core' {
   export function renderToString(lines: string[], ok: (svg: string) => void, err: (msg: string) => void): void;
 }
+declare module 'dmn-js/lib/Modeler' { const C: unknown; export default C; }
+declare module 'dmn-js/lib/NavigatedViewer' { const C: unknown; export default C; }

@@ -43,7 +43,7 @@ type config struct {
 }
 
 const usage = `specli - browser viewer/editor for spec-driven design artifacts
-(Markdown, PlantUML, Mermaid, OpenAPI/Swagger and AsyncAPI YAML/JSON)
+(Markdown, PlantUML, Mermaid, BPMN, OpenAPI/Swagger and AsyncAPI YAML/JSON)
 
 Usage:
   specli [directory] [options]

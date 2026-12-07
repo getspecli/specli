@@ -1,0 +1,17 @@
+{
+  "type": "excalidraw",
+  "version": 2,
+  "source": "specli-example",
+  "elements": [
+    { "id": "a", "type": "rectangle", "x": 40, "y": 60, "width": 160, "height": 80, "angle": 0, "strokeColor": "#1e1e1e", "backgroundColor": "#a5d8ff", "fillStyle": "solid", "strokeWidth": 2, "strokeStyle": "solid", "roughness": 1, "opacity": 100, "seed": 11, "roundness": { "type": 3 }, "isDeleted": false },
+    { "id": "ta", "type": "text", "x": 80, "y": 87, "width": 80, "height": 25, "angle": 0, "strokeColor": "#1e1e1e", "backgroundColor": "transparent", "text": "Client", "fontSize": 20, "fontFamily": 1, "textAlign": "center", "verticalAlign": "middle", "seed": 12, "isDeleted": false },
+    { "id": "b", "type": "ellipse", "x": 340, "y": 50, "width": 180, "height": 100, "angle": 0, "strokeColor": "#2f9e44", "backgroundColor": "#b2f2bb", "fillStyle": "hachure", "strokeWidth": 2, "strokeStyle": "solid", "roughness": 1, "opacity": 100, "seed": 21, "isDeleted": false },
+    { "id": "tb", "type": "text", "x": 395, "y": 87, "width": 70, "height": 25, "angle": 0, "strokeColor": "#2f9e44", "backgroundColor": "transparent", "text": "Server", "fontSize": 20, "fontFamily": 1, "textAlign": "center", "verticalAlign": "middle", "seed": 22, "isDeleted": false },
+    { "id": "c", "type": "diamond", "x": 360, "y": 220, "width": 140, "height": 100, "angle": 0, "strokeColor": "#e8590c", "backgroundColor": "transparent", "fillStyle": "solid", "strokeWidth": 2, "strokeStyle": "dashed", "roughness": 1, "opacity": 100, "seed": 31, "isDeleted": false },
+    { "id": "arr", "type": "arrow", "x": 205, "y": 100, "width": 130, "height": 0, "angle": 0, "strokeColor": "#1e1e1e", "backgroundColor": "transparent", "fillStyle": "solid", "strokeWidth": 2, "strokeStyle": "solid", "roughness": 1, "opacity": 100, "seed": 41, "points": [[0, 0], [130, 0]], "startArrowhead": null, "endArrowhead": "arrow", "isDeleted": false },
+    { "id": "arr2", "type": "arrow", "x": 430, "y": 155, "width": 0, "height": 60, "angle": 0, "strokeColor": "#1e1e1e", "backgroundColor": "transparent", "fillStyle": "solid", "strokeWidth": 2, "strokeStyle": "solid", "roughness": 1, "opacity": 100, "seed": 51, "points": [[0, 0], [0, 60]], "startArrowhead": null, "endArrowhead": "triangle", "isDeleted": false },
+    { "id": "note", "type": "text", "x": 40, "y": 200, "width": 240, "height": 50, "angle": 0, "strokeColor": "#868e96", "backgroundColor": "transparent", "text": "Retry on 5xx\nwith backoff", "fontSize": 20, "fontFamily": 1, "textAlign": "left", "verticalAlign": "top", "seed": 61, "isDeleted": false }
+  ],
+  "appState": { "viewBackgroundColor": "#ffffff" },
+  "files": {}
+}

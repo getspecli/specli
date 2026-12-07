@@ -387,3 +387,63 @@ body.resizing { cursor: col-resize; user-select: none; }
 .rv-note { padding: 12px 14px; color: var(--muted); font-family: var(--font-ui); font-size: 13px; }
 .rv-more { margin-top: 4px; color: var(--muted); font-size: 13px; }
 @media (max-width: 760px) { #rv-main { grid-template-columns: minmax(0, 1fr); } #rv-nav { display: none; } }
+
+.bpmn-box { height: calc(100vh - 150px); min-height: 420px; background: #fff; border-radius: 6px; }
+.bpmn-box .bjs-powered-by { display: none; }
+/* Compact palette (default bpmn-js layout, smaller icons); the grip at its top lets you drag it away */
+.bpmn-box .djs-palette { left: 8px; top: 8px; width: 30px; box-shadow: 0 1px 4px rgba(0, 0, 0, .15); }
+.bpmn-box .djs-palette.two-column.open { width: 60px; }
+.bpmn-box .djs-palette .entry { width: 28px; height: 28px; line-height: 28px; font-size: 18px; }
+.bpmn-box .djs-palette .separator { margin: 2px 4px 4px; padding-top: 2px; }
+.bpmn-grip { height: 12px; cursor: grab; touch-action: none; border-bottom: 1px solid var(--palette-separator-color);
+  background: radial-gradient(circle, #999 1.2px, transparent 1.6px) 50% 50% / 6px 6px; }
+.bpmn-grip:active { cursor: grabbing; }
+
+/* DMN */
+.dmn-box { display: flex; flex-direction: column; }
+.dmn-tabs { display: flex; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--border); background: var(--code-bg); flex: none; }
+.dmn-tabs[hidden] { display: none; }
+.dmn-tabs button { font: inherit; font-size: 12px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 5px; background: transparent; color: inherit; cursor: pointer; }
+.dmn-tabs button.on { background: var(--accent, #7c3aed); border-color: transparent; color: #fff; }
+.dmn-host { flex: 1; min-height: 0; position: relative; overflow: auto; }
+.dmn-host .dmn-js-parent, .dmn-host .dmn-drd-container, .dmn-host .dmn-decision-table-container { height: 100%; }
+.dmn-host .dmn-drd-container .djs-container { height: 100%; }
+
+/* Gherkin */
+.gherkin h1 { display: flex; align-items: baseline; gap: 10px; }
+.gh-kw { color: var(--accent, #7c3aed); font-weight: 700; margin-right: 8px; }
+.gherkin h1 .gh-kw { font-size: .55em; text-transform: uppercase; letter-spacing: .06em; }
+.gh-tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0 2px; }
+.gh-tag { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--code-bg); color: var(--muted); }
+.gh-desc { color: var(--muted); }
+.gh-desc p { margin: 2px 0; }
+.gh-comment { color: var(--muted); font-style: italic; font-size: 12px; margin: 6px 0; }
+.gh-block { margin: 14px 0; padding: 4px 14px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.gh-block h3 { margin: 8px 0 6px; }
+.gh-background { background: var(--code-bg); }
+.gh-step { padding: 3px 0; }
+.gh-step-kw { display: inline-block; min-width: 4.2em; font-weight: 700; color: var(--accent, #7c3aed); }
+.gh-param { color: #b45309; font-weight: 600; }
+.gh-str { color: #15803d; }
+.gh-table { margin: 6px 0 6px 4.2em; font-size: 13px; }
+.gh-doc { margin: 6px 0 6px 4.2em; }
+
+/* JSON Schema */
+.js-meta { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.js-node { padding: 4px 0; }
+.js-kids, .js-group { margin-left: 14px; padding-left: 12px; border-left: 2px solid var(--border); }
+.js-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.js-name { font-family: var(--mono, monospace); font-weight: 700; }
+.js-type { font-family: var(--mono, monospace); font-size: 12px; color: #2563eb; }
+.js-ref { font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--code-bg); color: var(--muted); }
+.js-req { font-size: 11px; color: #dc2626; }
+.js-desc, .js-note { color: var(--muted); font-size: 13px; }
+.js-cons { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.js-cons code { font-size: 11px; }
+.js-group-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-top: 4px; }
+.js-defs { margin-top: 16px; }
+.js-defs summary { cursor: pointer; font-weight: 700; }
+
+/* draw.io pages */
+.dio-page { margin-bottom: 16px; }
+.dio-name { font-size: 12px; font-weight: 700; color: var(--muted); margin: 4px 0; }

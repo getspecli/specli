@@ -23,6 +23,13 @@ One self-contained binary, nothing else to install.
 | Markdown (`.md`) | rendered, with front matter as a table, inline ```` ```plantuml ```` / ```` ```mermaid ```` blocks, `![](x.puml)` / `![](x.mmd)` embeds, links between spec files | CodeMirror |
 | PlantUML (`.puml`, `.plantuml`, `.pu`, `.iuml`, `.wsd`) | SVG, live | CodeMirror |
 | Mermaid (`.mmd`, `.mermaid`) | SVG, live, syntax errors shown | CodeMirror |
+| BPMN (`.bpmn`) | interactive diagram, pan and zoom | visual modeler (drag, connect, edit labels) and CodeMirror, kept in sync |
+| DMN (`.dmn`) | decision requirements diagram and decision tables | visual modeler (tables, expressions) and CodeMirror, kept in sync |
+| Graphviz (`.dot`, `.gv`) | SVG, live, errors shown (also ```` ```dot ```` blocks in Markdown) | CodeMirror |
+| Gherkin (`.feature`) | scenarios with highlighted steps, tables and parameters | CodeMirror |
+| draw.io (`.drawio`, `.dio`) | diagram pages, read-only (approximate rendering) | CodeMirror |
+| Excalidraw (`.excalidraw`) | hand-drawn scene, read-only | CodeMirror |
+| JSON Schema (`.schema.json`, or YAML/JSON with a top-level `$schema`) | property tree with types, constraints, `$ref`s expanded | CodeMirror |
 | CSV / TSV (`.csv`, `.tsv`) | table (delimiter auto-detected) | CodeMirror |
 | OpenAPI / Swagger (`.yaml`, `.yml`, `.json`) | Swagger UI (try-it-out disabled), live, parse errors shown | CodeMirror |
 | AsyncAPI 2.x / 3.x (`.yaml`, `.yml`, `.json`) | Servers, channels, operations, messages and schemas, live | CodeMirror |

@@ -98,6 +98,14 @@ func TestScanKindsAndVisibility(t *testing.T) {
 	write(t, root, "a.md", "# a")
 	write(t, root, "d/b.puml", "@startuml\n@enduml")
 	write(t, root, "c.mmd", "flowchart TD\nA-->B")
+	write(t, root, "p.bpmn", "<definitions/>")
+	write(t, root, "d.dmn", "<definitions/>")
+	write(t, root, "w.drawio", "<mxfile/>")
+	write(t, root, "x.excalidraw", "{}")
+	write(t, root, "g.dot", "digraph {}")
+	write(t, root, "f.feature", "Feature: x")
+	write(t, root, "s.schema.json", "{}")
+	write(t, root, "s2.yaml", "$schema: http://json-schema.org/draft-07/schema#\ntype: object\n")
 	write(t, root, "roles.csv", "role,desc\nadmin,all")
 	write(t, root, "api.yaml", "openapi: 3.0.3\ninfo: {}\n")
 	write(t, root, "swag.json", `{"swagger": "2.0"}`)
@@ -117,7 +125,7 @@ func TestScanKindsAndVisibility(t *testing.T) {
 		got[f.Path] = f.Kind
 	}
 	want := map[string]string{
-		"a.md": "markdown", "d/b.puml": "plantuml", "c.mmd": "mermaid", "roles.csv": "csv",
+		"a.md": "markdown", "d/b.puml": "plantuml", "c.mmd": "mermaid", "p.bpmn": "bpmn", "w.drawio": "drawio", "x.excalidraw": "excalidraw", "d.dmn": "dmn", "g.dot": "dot", "f.feature": "gherkin", "s.schema.json": "jsonschema", "s2.yaml": "jsonschema", "roles.csv": "csv",
 		"api.yaml": "openapi", "swag.json": "openapi", "events.yaml": "asyncapi",
 	}
 	if !reflect.DeepEqual(got, want) {

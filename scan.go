@@ -20,7 +20,7 @@ import (
 // FileInfo describes one spec artifact below the served root.
 type FileInfo struct {
 	Path  string `json:"path"`  // slash separated, relative to root
-	Kind  string `json:"kind"`  // markdown | plantuml | mermaid | csv | openapi | asyncapi | data
+	Kind  string `json:"kind"`  // markdown | plantuml | mermaid | bpmn | dmn | dot | drawio | excalidraw | gherkin | jsonschema | csv | openapi | asyncapi | data
 	Size  int64  `json:"size"`  // bytes
 	Mtime string `json:"mtime"` // UnixNano as string (exceeds JS safe integer range)
 
@@ -36,9 +36,11 @@ type FileInfo struct {
 
 var (
 	// also matches minified JSON such as {"openapi":"3.0.0",...}
-	openapiRe  = regexp.MustCompile(`(?m)(?:^|[{,])\s*"?(?:openapi|swagger)"?\s*:`)
-	asyncapiRe = regexp.MustCompile(`(?m)(?:^|[{,])\s*"?asyncapi"?\s*:`)
-	errTooMany = errors.New("too many files")
+	openapiRe = regexp.MustCompile(`(?m)(?:^|[{,])\s*"?(?:openapi|swagger)"?\s*:`)
+	// a top-level "$schema" key marks a JSON Schema document
+	jsonschemaRe = regexp.MustCompile(`(?m)(?:^|[{,])\s*"?\$schema"?\s*:`)
+	asyncapiRe   = regexp.MustCompile(`(?m)(?:^|[{,])\s*"?asyncapi"?\s*:`)
+	errTooMany   = errors.New("too many files")
 	// "$ref: ./schemas/pet.yaml#/Pet" or "\"$ref\": \"pet.json\"": captures the file part
 	refRe = regexp.MustCompile(`\$ref"?\s*:\s*["']?([^"'\s#},]+)`)
 )
@@ -58,6 +60,18 @@ func kindByExt(name string) string {
 		return "plantuml"
 	case ".mmd", ".mermaid":
 		return "mermaid"
+	case ".bpmn":
+		return "bpmn"
+	case ".dmn":
+		return "dmn"
+	case ".drawio", ".dio":
+		return "drawio"
+	case ".excalidraw":
+		return "excalidraw"
+	case ".dot", ".gv":
+		return "dot"
+	case ".feature":
+		return "gherkin"
 	case ".csv", ".tsv":
 		return "csv"
 	case ".yaml", ".yml", ".json":
@@ -155,6 +169,8 @@ func (sc *scanner) detect(full string, info fs.FileInfo) string {
 			kind = "asyncapi"
 		} else if openapiRe.Match(buf) {
 			kind = "openapi"
+		} else if jsonschemaRe.Match(buf) || strings.HasSuffix(strings.ToLower(full), ".schema.json") {
+			kind = "jsonschema"
 		}
 	}
 	sc.mu.Lock()
@@ -258,7 +274,7 @@ func (sc *scanner) addFragments(out []FileInfo, infos map[string]fs.FileInfo, lc
 	var queue []string
 	for _, f := range out {
 		listed[f.Path] = true
-		if f.Kind == "openapi" || f.Kind == "asyncapi" {
+		if f.Kind == "openapi" || f.Kind == "asyncapi" || f.Kind == "jsonschema" {
 			queue = append(queue, f.Path)
 		}
 	}
@@ -321,7 +337,7 @@ func (sc *scanner) scan() ([]FileInfo, error) {
 		if err != nil {
 			return nil
 		}
-		if kind == "data" || kind == "openapi" || kind == "asyncapi" {
+		if kind == "data" || kind == "openapi" || kind == "asyncapi" || kind == "jsonschema" {
 			infos[filepath.ToSlash(rel)] = info
 		}
 		if kind == "data" && !sc.includeData {

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+- DMN: `.dmn` files open in a visual modeler (dmn-js) with the decision requirements diagram and decision tables, synced with the XML. Read-only with `--readonly`.
+- Graphviz DOT: `.dot` / `.gv` files and ```` ```dot ```` / ```` ```graphviz ```` blocks and `![](x.dot)` embeds in Markdown render in the browser (Viz.js), with syntax errors shown.
+- draw.io: `.drawio`/`.dio` files (plain or compressed, multiple pages) render as read-only diagrams; shapes beyond the common set fall back to boxes.
+- Excalidraw: `.excalidraw` scenes render as hand-drawn, read-only SVG, fully offline.
+- Gherkin: `.feature` files render as scenarios with highlighted steps, example tables, tags and doc strings.
+- JSON Schema: files named `*.schema.json` or with a top-level `$schema` render as a property tree (types, required, constraints, `allOf`/`anyOf`/`oneOf`); local and file `$ref`s are resolved, recursive ones are marked. "+ New" offers all of these.
+- BPMN: `.bpmn` files are listed and shown as an interactive diagram. The preview is a visual modeler (bpmn-js): add, move, connect and rename elements, with undo/redo. Canvas edits are written back to the XML in the editor and vice versa. With `--readonly` it is a pan/zoom viewer. "+ New" can create a BPMN file.
+
 ## 0.8.1
 - Review all changes: the changes dialog has a **Review all changes** button that opens every changed file as one scrolling diff, like a merge request review. It has a file list with +/- counts, sticky file headers, Collapse all / Expand all, a "Viewed" mark per file that collapses it, and refreshes while you edit. Large diffs and deleted files start collapsed. New read-only endpoint `GET /api/git/review` (at most 300 files and 8 MB; the rest is reported as omitted).
 

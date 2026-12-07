@@ -30,6 +30,27 @@ flowchart LR
   Cart --> Checkout --> Payment
 ```
 
+## More formats
+
+- Process: [process.bpmn](process.bpmn) (BPMN) and [discount.dmn](discount.dmn) (DMN decision table)
+- Whiteboards (read-only viewers): [architecture.drawio](architecture.drawio) (draw.io, two pages) and [sketch.excalidraw](sketch.excalidraw) (Excalidraw); [compressed.drawio](compressed.drawio) uses draw.io's compressed storage
+
+Embedded like images:
+
+![Architecture](architecture.drawio)
+
+![Sketch](sketch.excalidraw)
+- Behaviour: [checkout.feature](checkout.feature) (Gherkin)
+- Data contract: [user.schema.json](user.schema.json) (JSON Schema)
+
+Graphviz DOT works inline and as an embedded file ([graph.dot](graph.dot)):
+
+```dot
+digraph { Cart -> Checkout -> Payment }
+```
+
+![Services](graph.dot)
+
 See also [the full flow](flow.mmd), the [class model](classes.puml) and the [order events](asyncapi.yaml).
 
 ## Decisions and other cool things

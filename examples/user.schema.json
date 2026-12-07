@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/user.schema.json",
+  "title": "User",
+  "description": "A registered user of the shop.",
+  "type": "object",
+  "required": ["id", "email"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid" },
+    "email": { "type": "string", "format": "email" },
+    "role": { "enum": ["admin", "customer"], "default": "customer" },
+    "address": { "$ref": "#/$defs/address" },
+    "friends": { "type": "array", "items": { "$ref": "#" } }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "address": {
+      "type": "object",
+      "required": ["country"],
+      "properties": {
+        "street": { "type": "string", "maxLength": 100 },
+        "country": { "type": "string", "pattern": "^[A-Z]{2}$", "description": "ISO 3166 alpha-2 code" }
+      }
+    }
+  }
+}

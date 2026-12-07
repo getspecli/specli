@@ -130,3 +130,20 @@ export function renderMermaid(src: string): Promise<DiagramResult> {
   mmQueue = run;
   return run;
 }
+
+// ---- Graphviz DOT (Viz.js, WebAssembly) ----
+
+type VizInstance = { renderString(src: string, o: { format: 'svg' }): string };
+let viz: Promise<VizInstance> | null = null;
+
+export async function renderDot(src: string): Promise<DiagramResult> {
+  try {
+    viz ??= import('@viz-js/viz').then((m) => m.instance() as Promise<VizInstance>);
+    const svg = (await viz).renderString(src, { format: 'svg' });
+    return { ok: true, svg: DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } }) };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    const line = /\bline (\d+)/i.exec(msg)?.[1];
+    return { ok: false, error: msg.trim(), line: line ? Number(line) : undefined };
+  }
+}

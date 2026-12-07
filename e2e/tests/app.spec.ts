@@ -21,11 +21,11 @@ const previewText = (page: Page) => page.locator('#pv-body').evaluate((e) => (e.
 test('lists files and renders Markdown with PlantUML and Mermaid', async ({ page }) => {
   await page.goto('/#/README.md');
   await expect(page.locator('.md h1')).toHaveText('Order Service – Design');
-  await expect(page.locator('#tree a.file')).toHaveCount(9);
+  await expect(page.locator('#tree a.file')).toHaveCount(17);
 
-  // 3 PlantUML (2 embedded files + inline) and 4 Mermaid blocks
+  // 3 PlantUML (2 embedded files + inline), 4 Mermaid blocks and 2 DOT diagrams
   const svgs = page.locator('.md .uml-page svg');
-  await expect(svgs).toHaveCount(7);
+  await expect(svgs).toHaveCount(12);
   const all = (await svgs.evaluateAll((els) => els.map((e) => e.textContent ?? ''))).join(' ');
   expect(all).toContain('OrderService'); // ![](sequence.puml)
   expect(all).toContain('Order service'); // ![](archimate.puml) via !include <archimate/Archimate>
@@ -101,6 +101,76 @@ test('renders a Mermaid file and reports syntax errors', async ({ page }) => {
   await expect(page.locator('#dirty')).toBeVisible();
 });
 
+test('renders a BPMN file and syncs canvas edits to the XML', async ({ page }) => {
+  await page.goto('/#/process.bpmn');
+  await expect(page.locator('#pv-body .bpmn-box svg .djs-element').first()).toBeVisible();
+  await expect(page.locator('#pv-body .bpmn-box')).toContainText('Start');
+
+  // a canvas edit (rename via direct editing) ends up in the editor
+  await page.locator('#pv-body .djs-element[data-element-id="StartEvent_1"]').dblclick();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('Begin');
+  await page.locator('#pv-body .bpmn-box .djs-container').click({ position: { x: 20, y: 300 } });
+  await expect(page.locator('#dirty')).toBeVisible();
+  await expect(page.locator('#editor .cm-content')).toContainText('name="Begin"');
+
+  // invalid XML is reported
+  await page.locator('#editor .cm-content').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('<nope');
+  await expect(page.locator('#pv-error')).toBeVisible();
+});
+
+test('renders Gherkin, JSON Schema and Graphviz DOT files', async ({ page }) => {
+  await page.goto('/#/checkout.feature');
+  await expect(page.locator('.gherkin h1')).toContainText('Checkout');
+  await expect(page.locator('.gh-step', { hasText: 'a confirmation mail is sent' })).toBeVisible();
+  await expect(page.locator('.gh-table td', { hasText: '9.90' })).toBeVisible();
+
+  await page.goto('/#/user.schema.json');
+  await expect(page.locator('.jsonschema h1')).toHaveText('User');
+  await expect(page.locator('.js-name', { hasText: 'street' }).first()).toBeVisible(); // $ref expanded
+  await expect(page.locator('.js-note', { hasText: 'recursive reference' })).toBeVisible();
+
+  await page.goto('/#/graph.dot');
+  await expect.poll(() => previewText(page)).toContain('worker');
+  await page.locator('#editor .cm-content').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('digraph { a -> ');
+  await expect(page.locator('#pv-body .uml-err')).toBeVisible();
+});
+
+test('renders draw.io and Excalidraw files', async ({ page }) => {
+  await page.goto('/#/architecture.drawio');
+  await expect(page.locator('#pv-body .dio-page')).toHaveCount(2);
+  await expect.poll(() => previewText(page)).toContain('Order API');
+  await expect.poll(() => previewText(page)).toContain('order-service');
+
+  await page.goto('/#/compressed.drawio');
+  await expect.poll(() => previewText(page)).toContain('Compressed');
+
+  await page.goto('/#/sketch.excalidraw');
+  await expect.poll(() => previewText(page)).toContain('Server');
+  await expect(page.locator('#pv-body .uml-page svg path').first()).toBeVisible();
+
+  await page.locator('#editor .cm-content').click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('{ nope');
+  await expect(page.locator('#pv-body .uml-err')).toBeVisible();
+});
+
+test('renders a DMN file and syncs table edits to the XML', async ({ page }) => {
+  await page.goto('/#/discount.dmn');
+  await expect(page.locator('#pv-body .dmn-box')).toContainText('Discount');
+  await page.locator('#pv-body .dmn-tabs button', { hasText: 'Discount' }).click();
+  await expect(page.locator('#pv-body .dmn-decision-table-container')).toContainText('gold');
+  await page.locator('#pv-body td', { hasText: '>= 500' }).click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('>= 777');
+  await page.locator('#pv-body .dmn-tabs button').first().click();
+  await expect(page.locator('#editor .cm-content')).toContainText('&gt;= 777');
+});
+
 test('renders AsyncAPI (v3) with channels, operations and schemas', async ({ page }) => {
   await page.goto('/#/asyncapi.yaml');
   await expect(page.locator('.async h1')).toHaveText('Order Events');
@@ -171,7 +241,7 @@ test('creates a file, saves it and survives a reload', async ({ page, request })
 
 test('opens files at the top and restores the position when returning', async ({ page }) => {
   await page.goto('/#/README.md');
-  await expect(page.locator('.md .uml-page svg')).toHaveCount(7);
+  await expect(page.locator('.md .uml-page svg')).toHaveCount(12);
   const pv = page.locator('#preview');
   await pv.evaluate((e) => { e.scrollTop = 400; });
   await expect.poll(() => pv.evaluate((e) => e.scrollTop)).toBeGreaterThan(300);
@@ -182,7 +252,7 @@ test('opens files at the top and restores the position when returning', async ({
   await expect.poll(() => pv.evaluate((e) => e.scrollTop)).toBe(0);
 
   await page.locator('#tree a.file', { hasText: 'README.md' }).click();
-  await expect(page.locator('.md .uml-page svg')).toHaveCount(7);
+  await expect(page.locator('.md .uml-page svg')).toHaveCount(12);
   await expect.poll(() => pv.evaluate((e, l) => Math.abs(e.scrollTop - l), left)).toBeLessThan(5);
 });
 

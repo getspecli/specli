@@ -1,0 +1,6 @@
+digraph services {
+  rankdir=LR;
+  node [shape=box, style=rounded];
+  web -> api -> db;
+  api -> queue -> worker -> db;
+}
