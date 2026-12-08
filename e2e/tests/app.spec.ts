@@ -562,7 +562,8 @@ test('settings: opt-in PlantUML tidy layout changes the layout and keeps error l
   await expect(dlg.locator('#set-tidy')).not.toBeChecked();
   await dlg.locator('#set-tidy').check();
   await dlg.getByRole('button', { name: 'Save' }).click();
-  await expect(dlg.locator('.gd-ok')).toHaveText('Saved.');
+  // :visible, because a hidden "Saved." from the previous save is still in the DOM
+  await expect(dlg.locator('.gd-ok:visible')).toHaveText('Saved.');
   await dlg.getByRole('button', { name: 'Close' }).click();
 
   expect(await layout()).not.toBe(plain);
@@ -570,9 +571,11 @@ test('settings: opt-in PlantUML tidy layout changes the layout and keeps error l
   await expect(page.locator('#preview')).toContainText('Line 4:');
 
   await page.locator('#settings').click();
+  await expect(dlg.locator('#set-tidy')).toBeChecked(); // the dialog shows the saved state before it is changed
   await dlg.locator('#set-tidy').uncheck();
   await dlg.getByRole('button', { name: 'Save' }).click();
-  await expect(dlg.locator('.gd-ok')).toHaveText('Saved.');
+  // :visible, because a hidden "Saved." from the previous save is still in the DOM
+  await expect(dlg.locator('.gd-ok:visible')).toHaveText('Saved.');
   await dlg.getByRole('button', { name: 'Close' }).click();
   expect(await layout()).toBe(plain);
   for (const path of ['tidy-ok.puml', 'tidy-bad.puml']) await page.request.post('/api/delete', { data: { path } });
