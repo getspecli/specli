@@ -61,6 +61,9 @@ test('clicking a diagram opens a zoomable overlay', async ({ page }) => {
   await page.mouse.move(400, 300);
   await page.mouse.wheel(0, -400);
   await expect.poll(async () => (await stage.boundingBox())!.width).toBeGreaterThan(before);
+  // zoom resizes the vector (it stays sharp) instead of scaling a bitmap with a CSS transform
+  expect(await stage.evaluate((e) => e.style.transform)).not.toContain('scale');
+  expect(await stage.locator('svg').evaluate((e) => parseFloat((e as SVGElement).style.width))).toBeGreaterThan(before);
   await page.keyboard.press('Escape');
   await expect(page.locator('.zoom-overlay')).toHaveCount(0);
 });
@@ -169,6 +172,127 @@ test('renders a DMN file and syncs table edits to the XML', async ({ page }) => 
   await page.keyboard.type('>= 777');
   await page.locator('#pv-body .dmn-tabs button').first().click();
   await expect(page.locator('#editor .cm-content')).toContainText('&gt;= 777');
+});
+
+// Models written by other tools carry ids, cross-file references and vendor extensions that a
+// small label edit must not touch: a diagram that still looks right can break engines and links.
+const foreignBpmn = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" xmlns:vendor="http://example.com/vendor" id="Definitions_orders" targetNamespace="http://example.com/orders" exporter="Other Modeler" exporterVersion="9.9">
+  <bpmn:process id="Process_orders" name="Orders" isExecutable="true" camunda:historyTimeToLive="P30D">
+    <bpmn:startEvent id="Start_7f3a" name="Order in" vendor:trace="on" />
+    <bpmn:serviceTask id="Task_check" name="Check" camunda:delegateExpression="\${checkDelegate}" camunda:asyncBefore="true">
+      <bpmn:extensionElements>
+        <zeebe:taskDefinition type="check-order" retries="3" />
+        <vendor:note>keep me</vendor:note>
+      </bpmn:extensionElements>
+    </bpmn:serviceTask>
+    <bpmn:callActivity id="Call_billing" name="Billing" calledElement="billing-process" camunda:calledElementBinding="deployment" />
+    <bpmn:endEvent id="End_done" name="Done" />
+    <bpmn:sequenceFlow id="Flow_a1" sourceRef="Start_7f3a" targetRef="Task_check" />
+    <bpmn:sequenceFlow id="Flow_a2" sourceRef="Task_check" targetRef="Call_billing" />
+    <bpmn:sequenceFlow id="Flow_a3" sourceRef="Call_billing" targetRef="End_done" />
+  </bpmn:process>
+  <bpmndi:BPMNDiagram id="Diagram_orders">
+    <bpmndi:BPMNPlane id="Plane_orders" bpmnElement="Process_orders">
+      <bpmndi:BPMNShape id="Shape_start" bpmnElement="Start_7f3a"><dc:Bounds x="152" y="102" width="36" height="36" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_check" bpmnElement="Task_check"><dc:Bounds x="240" y="80" width="100" height="80" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_call" bpmnElement="Call_billing"><dc:Bounds x="390" y="80" width="100" height="80" /></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_end" bpmnElement="End_done"><dc:Bounds x="542" y="102" width="36" height="36" /></bpmndi:BPMNShape>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>
+`;
+
+const foreignDmn = `<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" xmlns:dmndi="https://www.omg.org/spec/DMN/20191111/DMNDI/" xmlns:dc="http://www.omg.org/spec/DMN/20180521/DC/" xmlns:camunda="http://camunda.org/schema/1.0/dmn" xmlns:vendor="http://example.com/vendor" id="Definitions_pricing" name="Pricing" namespace="http://example.com/pricing" exporter="Other Modeler" exporterVersion="9.9">
+  <import id="Import_rates" name="rates" namespace="http://example.com/rates" locationURI="rates.dmn" importType="https://www.omg.org/spec/DMN/20191111/MODEL/" />
+  <decision id="Decision_price" name="Price" camunda:historyTimeToLive="P7D" vendor:owner="pricing-team">
+    <informationRequirement id="InfoReq_1"><requiredDecision href="rates.dmn#Decision_rate" /></informationRequirement>
+    <decisionTable id="DecisionTable_price" hitPolicy="FIRST">
+      <input id="Input_qty" label="Quantity" camunda:inputVariable="qty"><inputExpression id="InputExpr_qty" typeRef="integer"><text>quantity</text></inputExpression></input>
+      <output id="Output_price" label="Price" name="price" typeRef="number" />
+      <rule id="Rule_bulk"><inputEntry id="InEntry_bulk"><text>&gt;= 100</text></inputEntry><outputEntry id="OutEntry_bulk"><text>8</text></outputEntry></rule>
+      <rule id="Rule_single"><inputEntry id="InEntry_single"><text>&lt; 100</text></inputEntry><outputEntry id="OutEntry_single"><text>10</text></outputEntry></rule>
+    </decisionTable>
+  </decision>
+  <dmndi:DMNDI>
+    <dmndi:DMNDiagram id="DMNDiagram_pricing">
+      <dmndi:DMNShape id="DMNShape_price" dmnElementRef="Decision_price"><dc:Bounds height="80" width="180" x="160" y="100" /></dmndi:DMNShape>
+    </dmndi:DMNDiagram>
+  </dmndi:DMNDI>
+</definitions>
+`;
+
+// everything that identifies or links something: ids, references and namespaced (vendor) markup
+const invariants = (xml: string) => ({
+  ids: [...xml.matchAll(/\sid="([^"]*)"/g)].map((m) => m[1]).sort(),
+  refs: [...xml.matchAll(/\s(sourceRef|targetRef|bpmnElement|dmnElementRef|calledElement|locationURI|href|namespace|targetNamespace)="([^"]*)"/g)].map((m) => `${m[1]}=${m[2]}`).sort(),
+  vendor: [...xml.matchAll(/\s((?:camunda|zeebe|vendor):[\w-]+)="([^"]*)"/g)].map((m) => `${m[1]}=${m[2]}`).sort(),
+  elements: [...xml.matchAll(/<((?:zeebe|vendor):[\w-]+)/g)].map((m) => m[1]).sort(),
+});
+
+async function putFile(page: Page, path: string, content: string) {
+  const r = await page.request.put('/api/file?path=' + encodeURIComponent(path), { data: { content, baseMtime: '', eol: 'lf' } });
+  expect(r.ok()).toBeTruthy();
+}
+async function readFile(page: Page, path: string) {
+  return ((await (await page.request.get('/api/file?path=' + encodeURIComponent(path))).json()) as { content: string }).content;
+}
+
+test('a label edit on a BPMN file from another tool keeps ids, references and vendor extensions', async ({ page }) => {
+  await putFile(page, 'foreign.bpmn', foreignBpmn);
+  await page.goto('/#/foreign.bpmn');
+  await expect(page.locator('#pv-body .djs-element[data-element-id="Task_check"]')).toBeVisible();
+
+  await page.locator('#pv-body .djs-element[data-element-id="Task_check"]').dblclick();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('Check order');
+  await page.locator('#pv-body .bpmn-box .djs-container').click({ position: { x: 400, y: 300 } });
+  await expect(page.locator('#editor .cm-content')).toContainText('name="Check order"');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#dirty')).toBeHidden();
+
+  const saved = await readFile(page, 'foreign.bpmn');
+  expect(saved).toContain('name="Check order"');
+  const before = invariants(foreignBpmn);
+  expect(before.vendor.length).toBeGreaterThan(0);
+  expect(before.refs.length).toBeGreaterThan(0);
+  expect(invariants(saved)).toEqual(before);
+});
+
+test('a label edit on a DMN file from another tool keeps ids, cross-file references and vendor extensions', async ({ page }) => {
+  await putFile(page, 'foreign.dmn', foreignDmn);
+  await page.goto('/#/foreign.dmn');
+  await expect(page.locator('#pv-body .dmn-box')).toContainText('Price');
+  await page.locator('#pv-body .dmn-tabs button', { hasText: 'Price' }).click();
+  await expect(page.locator('#pv-body .dmn-decision-table-container')).toContainText('Quantity');
+
+  await page.locator('#pv-body td', { hasText: '>= 100' }).click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('>= 250');
+  await page.locator('#pv-body .dmn-tabs button').first().click();
+  await expect(page.locator('#editor .cm-content')).toContainText('&gt;= 250');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('#dirty')).toBeHidden();
+
+  const saved = await readFile(page, 'foreign.dmn');
+  expect(saved).toContain('&gt;= 250');
+  const before = invariants(foreignDmn);
+  expect(before.vendor.length).toBeGreaterThan(0);
+  expect(before.refs.length).toBeGreaterThan(0);
+  expect(invariants(saved)).toEqual(before);
+});
+
+test('a PlantUML diagram wider than 8192px still renders', async ({ page }) => {
+  const n = 100;
+  const parts = Array.from({ length: n }, (_, i) => `participant "Service number ${i}" as s${i}`).join('\n');
+  const calls = Array.from({ length: n - 1 }, (_, i) => `s${i} -> s${i + 1}: call`).join('\n');
+  await putFile(page, 'wide.puml', `@startuml\n${parts}\n${calls}\n@enduml\n`);
+  await page.goto('/#/wide.puml');
+  const svg = page.locator('#pv-body .uml-page svg');
+  await expect(svg).toBeVisible();
+  await expect(page.locator('#pv-error')).toBeHidden();
+  expect(await svg.evaluate((e) => parseFloat(e.getAttribute('width') ?? '0'))).toBeGreaterThan(8192);
 });
 
 test('renders AsyncAPI (v3) with channels, operations and schemas', async ({ page }) => {
@@ -418,6 +542,40 @@ test('settings form: an alias gives a status the colour of a built-in one', asyn
   await expect(chip).not.toHaveClass(/status-approved/);
   await dlg.getByRole('button', { name: 'Close' }).click();
   await page.request.post('/api/delete', { data: { path } });
+});
+
+test('settings: opt-in PlantUML tidy layout changes the layout and keeps error line numbers', async ({ page }) => {
+  const nodes = ['a', 'b', 'c', 'd'].map((n) => `component ${n}`).join('\n');
+  await putFile(page, 'tidy-ok.puml', `@startuml\n${nodes}\na --> b\na --> c\nb --> d\nc --> d\n@enduml\n`);
+  await putFile(page, 'tidy-bad.puml', '@startuml\ncomponent a\ncomponent b\na -[hidden]right-> b -[hidden]right-> c\n@enduml\n');
+  const layout = async () => {
+    await page.goto('/#/tidy-ok.puml');
+    await page.reload();
+    const svg = page.locator('#pv-body .uml-page svg');
+    await expect(svg).toBeVisible();
+    return svg.evaluate((e) => e.outerHTML.replace(/id="[^"]*"/g, ''));
+  };
+  const plain = await layout();
+
+  await page.locator('#settings').click();
+  const dlg = page.locator('#set-dlg');
+  await expect(dlg.locator('#set-tidy')).not.toBeChecked();
+  await dlg.locator('#set-tidy').check();
+  await dlg.getByRole('button', { name: 'Save' }).click();
+  await expect(dlg.locator('.gd-ok')).toHaveText('Saved.');
+  await dlg.getByRole('button', { name: 'Close' }).click();
+
+  expect(await layout()).not.toBe(plain);
+  await page.goto('/#/tidy-bad.puml');
+  await expect(page.locator('#preview')).toContainText('Line 4:');
+
+  await page.locator('#settings').click();
+  await dlg.locator('#set-tidy').uncheck();
+  await dlg.getByRole('button', { name: 'Save' }).click();
+  await expect(dlg.locator('.gd-ok')).toHaveText('Saved.');
+  await dlg.getByRole('button', { name: 'Close' }).click();
+  expect(await layout()).toBe(plain);
+  for (const path of ['tidy-ok.puml', 'tidy-bad.puml']) await page.request.post('/api/delete', { data: { path } });
 });
 
 test('lists spec tool folders (.kiro), shows task progress and the diff of a changed file', async ({ page, request }) => {

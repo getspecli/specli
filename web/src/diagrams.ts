@@ -7,7 +7,7 @@ export type DiagramResult = { ok: true; svg: string } | { ok: false; error: stri
 
 // ---- PlantUML (official engine compiled to JS with TeaVM, Graphviz via Viz.js) ----
 
-type RenderToString = (lines: string[], ok: (svg: string) => void, err: (msg: string) => void) => void;
+type RenderToString = (lines: string[], ok: (svg: string) => void, err: (msg: string) => void, options?: { maxSvgSize?: number }) => void;
 let plantuml: Promise<RenderToString> | null = null;
 let puQueue: Promise<unknown> = Promise.resolve();
 
@@ -74,7 +74,7 @@ export function renderPlantumlInBrowser(src: string): Promise<DiagramResult> {
       if (pre) return { ok: false, ...pre };
       const render = await loadPlantuml();
       const svg = await new Promise<string>((res, rej) =>
-        render(src.split(/\r\n|\r|\n/), res, (m) => rej(new Error(m))));
+        render(src.split(/\r\n|\r|\n/), res, (m) => rej(new Error(m)), { maxSvgSize: 0 })); // 0 = no 8192px limit, the SVG is zoomable
       const bad = plantumlErrorFromSvg(svg, src);
       if (bad) return { ok: false, ...bad };
       return { ok: true, svg: DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } }) };

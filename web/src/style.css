@@ -124,7 +124,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .uml-page { background: #fff; padding: 12px; border-radius: 6px; cursor: zoom-in; }
 .zoom-overlay { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.78); overflow: hidden; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; }
 .zoom-overlay.grabbing { cursor: grabbing; }
-.zoom-stage { background: #fff; border-radius: 6px; padding: 12px; box-sizing: content-box; transform-origin: center; will-change: transform; user-select: none; }
+.zoom-stage { background: #fff; border-radius: 6px; padding: 12px; box-sizing: content-box; user-select: none; }
 .zoom-hint { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); font-size: 12px; color: #ddd; background: rgba(0,0,0,.5); padding: 5px 12px; border-radius: 999px; pointer-events: none; white-space: nowrap; }
 
 #banner[hidden] { display: none; }
@@ -195,6 +195,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 #set-form { display: flex; flex-direction: column; gap: 12px; padding: 20px 22px; }
 #set-form h2 { font-size: 16px; font-weight: 600; }
 .sd-sec h3 { font-size: 13px; font-weight: 600; }
+.sd-check { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .sd-hint { font-size: 12px; color: var(--muted); margin: 2px 0 8px; }
 .sd-rows { display: flex; flex-direction: column; gap: 6px; }
 .sd-row { display: grid; grid-template-columns: 90px 1fr; align-items: center; gap: 10px; }

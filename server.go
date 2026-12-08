@@ -176,6 +176,7 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 		"statuses":      statuses,
 		"statusAliases": aliases,
 		"plantuml":      map[string]any{"available": s.pu.Available(), "mode": s.pu.mode},
+		"plantumlTidy":  userPlantumlTidy(),
 	})
 }
 

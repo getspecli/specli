@@ -859,6 +859,33 @@ func TestFileGroups(t *testing.T) {
 	}
 }
 
+func TestSettingsPlantumlTidy(t *testing.T) {
+	tree := map[string]any{}
+	if err := applySettings(tree, settingsView{Aliases: map[string][]string{}, PlantumlTidy: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !settingsFromTree("", tree).PlantumlTidy || !tidyFromTree(tree) {
+		t.Fatalf("tidy not stored: %v", tree)
+	}
+	var b strings.Builder
+	if err := writeYAMLMap(&b, tree, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyLintConfig(defaultLintConfig(), b.String()); err != nil {
+		t.Fatalf("config with tidy is rejected: %v", err)
+	}
+	back, err := miniYAML(b.String())
+	if err != nil || !tidyFromTree(back) {
+		t.Fatalf("tidy lost in %q (%v)", b.String(), err)
+	}
+	if err := applySettings(tree, settingsView{Aliases: map[string][]string{}}); err != nil {
+		t.Fatal(err)
+	}
+	if tidyFromTree(tree) {
+		t.Fatal("tidy should be off by default after clearing")
+	}
+}
+
 func TestSettingsKeepGroups(t *testing.T) {
 	tree, err := miniYAML("groups:\n  context: [AGENTS.md, \"docs/**\"]\nstatuses: [draft]\n")
 	if err != nil {

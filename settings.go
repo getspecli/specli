@@ -19,6 +19,26 @@ type settingsView struct {
 	Allowed             []string            `json:"allowed"`
 	ExtraPlaceholders   []string            `json:"extraPlaceholders"`
 	DefaultPlaceholders []string            `json:"defaultPlaceholders"`
+	PlantumlTidy        bool                `json:"plantumlTidy"`
+}
+
+// tidyKey is the user-config key of the opt-in PlantUML layout tweak (the
+// browser adds right-angle edges and more spacing to @startuml diagrams).
+const tidyKey = "plantuml-tidy-layout"
+
+func tidyFromTree(tree map[string]any) bool {
+	s, _ := tree[tidyKey].(string)
+	return strings.EqualFold(s, "true")
+}
+
+// userPlantumlTidy reads the setting from the user config (false when unset or unreadable).
+func userPlantumlTidy() bool {
+	path := userConfigPath()
+	if path == "" {
+		return false
+	}
+	tree, err := readUserTree(path)
+	return err == nil && tidyFromTree(tree)
 }
 
 func readUserTree(path string) (map[string]any, error) {
@@ -42,6 +62,7 @@ func listOf(v any) []string {
 
 func settingsFromTree(path string, tree map[string]any) settingsView {
 	v := settingsView{Path: path, Builtin: builtinStatuses, Aliases: map[string][]string{}, DefaultPlaceholders: defaultPlaceholders}
+	v.PlantumlTidy = tidyFromTree(tree)
 	v.Allowed = listOf(tree["statuses"])
 	if m, ok := tree["status-aliases"].(map[string]any); ok {
 		for k, val := range m {
@@ -109,6 +130,7 @@ func applySettings(tree map[string]any, in settingsView) error {
 		}
 	}
 	allowed := cleanWords(in.Allowed, true)
+	setOrDelete(tree, tidyKey, "true", !in.PlantumlTidy)
 	setOrDelete(tree, "statuses", allowed, len(allowed) == 0)
 	setOrDelete(tree, "status-aliases", aliases, len(aliases) == 0)
 	lint, _ := tree["lint"].(map[string]any)

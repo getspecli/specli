@@ -136,7 +136,8 @@ specli [directory] [options]
 | `--version` | Print the version |
 
 PlantUML uses the official JavaScript engine in the browser by default. The server and JAR options are only for full
-Java fidelity.
+Java fidelity. Settings has an opt-in **Tidy layout** (`plantuml-tidy-layout: true` in `~/.specli/config.yaml`) that
+adds orthogonal lines and more spacing to reduce overlapping links; your own `skinparam`s take precedence.
 
 Development, tests and releases: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 

@@ -30,7 +30,7 @@ type Mode = 'edit' | 'split' | 'preview';
 
 interface FileInfo { path: string; kind: Kind; size: number; mtime: string; status?: string; lint?: number; tasks?: number; tasksDone?: number; words?: number; group?: string }
 interface LintIssue { line: number; rule: string; message: string }
-interface Info { name: string; path: string; readonly: boolean; version: string; settings?: boolean; statuses?: string[]; statusAliases?: Record<string, string>; plantuml: { available: boolean; mode: string } }
+interface Info { name: string; path: string; readonly: boolean; version: string; settings?: boolean; statuses?: string[]; statusAliases?: Record<string, string>; plantumlTidy?: boolean; plantuml: { available: boolean; mode: string } }
 interface UpdateInfo { current: string; latest?: string; available: boolean; url?: string; manager?: string }
 interface GitInfo { available: boolean; repo: boolean; branch?: string; upstream?: string; ahead: number; behind: number; changed: number; files?: Record<string, string> }
 interface Doc { path: string; kind: Kind; mtime: string; eol: 'lf' | 'crlf'; saved: string }
@@ -281,8 +281,30 @@ els.modes.addEventListener('click', (e) => {
 
 const diagramCache = new Map<string, DiagramResult>();
 
+// Opt-in layout tweak (Settings): directives go right after @startuml, so the user's own skinparams still win.
+const TIDY_LAYOUT = ['skinparam linetype ortho', 'skinparam nodesep 50', 'skinparam ranksep 70'];
+
+function withTidyLayout(text: string): { text: string; at: number } | null {
+  const lines = text.split(/\r\n|\r|\n/);
+  const at = lines.findIndex((l) => /^\s*@start\w+/i.test(l));
+  if (at < 0 || !/^\s*@startuml\b/i.test(lines[at])) return null;
+  lines.splice(at + 1, 0, ...TIDY_LAYOUT);
+  return { text: lines.join('\n'), at };
+}
+
 async function plantumlSvg(src: string): Promise<DiagramResult> {
-  const text = /@start\w+/.test(src) ? src : `@startuml\n${src}\n@enduml\n`;
+  const plain = /@start\w+/.test(src) ? src : `@startuml\n${src}\n@enduml\n`;
+  const tidy = info.plantumlTidy ? withTidyLayout(plain) : null;
+  const res = await plantumlRender(tidy?.text ?? plain);
+  if (tidy && !res.ok && res.line && res.line > tidy.at + 1) {
+    // report the line of the user's source, not of the text with the injected directives
+    const line = Math.max(1, res.line - TIDY_LAYOUT.length);
+    return { ...res, line, error: res.error.replace(/^Line \d+/, `Line ${line}`) };
+  }
+  return res;
+}
+
+async function plantumlRender(text: string): Promise<DiagramResult> {
   if (!info.plantuml.available) return renderPlantumlInBrowser(text);
   // Optional server-side rendering (--plantuml-server / --plantuml-jar)
   try {
@@ -300,7 +322,7 @@ async function plantumlSvg(src: string): Promise<DiagramResult> {
 }
 
 async function diagramSvg(kind: DiagramKind, src: string): Promise<DiagramResult> {
-  const key = kind + '\0' + src;
+  const key = kind + (kind === 'plantuml' && info.plantumlTidy ? '+tidy' : '') + '\0' + src;
   const cached = diagramCache.get(key);
   if (cached) return cached;
   const res = kind === 'mermaid' ? await renderMermaid(src) : kind === 'dot' ? await renderDot(src) : kind === 'drawio' ? await renderDrawio(src) : kind === 'excalidraw' ? renderExcalidraw(src) : await plantumlSvg(src);
@@ -347,7 +369,8 @@ function openDiagramZoom(svgSrc: SVGElement) {
   stage.className = 'zoom-stage';
   const svg = svgSrc.cloneNode(true) as SVGElement;
   const fit = Math.min((innerWidth * 0.92) / r.width, (innerHeight * 0.88) / r.height);
-  svg.style.cssText = `width:${r.width * fit}px;height:${r.height * fit}px;max-width:none;display:block`;
+  const baseW = r.width * fit, baseH = r.height * fit;
+  svg.style.cssText = `width:${baseW}px;height:${baseH}px;max-width:none;display:block`;
   stage.append(svg);
   const hint = document.createElement('div');
   hint.className = 'zoom-hint';
@@ -355,7 +378,11 @@ function openDiagramZoom(svgSrc: SVGElement) {
   ov.append(stage, hint);
 
   let scale = 1, x = 0, y = 0;
-  const apply = () => { stage.style.transform = `translate(${x}px, ${y}px) scale(${scale})`; };
+  // Zoom by resizing the SVG (not a CSS scale) so it is re-rendered as vectors and stays sharp.
+  const apply = () => {
+    svg.style.width = `${baseW * scale}px`; svg.style.height = `${baseH * scale}px`;
+    stage.style.transform = `translate(${x}px, ${y}px)`;
+  };
   const zoomAt = (factor: number, cx: number, cy: number) => {
     const next = Math.min(20, Math.max(0.2, scale * factor));
     const k = next / scale;
@@ -2180,7 +2207,7 @@ rv.dlg.addEventListener('click', (e) => { if (e.target === rv.dlg) rv.dlg.close(
 
 interface SettingsData {
   path: string; builtin: string[]; aliases: Record<string, string[]>; allowed: string[];
-  extraPlaceholders: string[]; defaultPlaceholders: string[]; error?: string;
+  extraPlaceholders: string[]; defaultPlaceholders: string[]; plantumlTidy?: boolean; error?: string;
 }
 
 // A list of words edited as removable chips; Enter, comma or leaving the field adds the typed word.
@@ -2226,7 +2253,7 @@ function tagInput(host: HTMLElement, initial: string[], lower: boolean) {
 
 const setDlg = {
   dlg: $<HTMLDialogElement>('set-dlg'), path: $('set-path'), aliases: $('set-aliases'), allowed: $('set-allowed'),
-  extra: $('set-extra'), defaults: $('set-defaults'),
+  extra: $('set-extra'), defaults: $('set-defaults'), tidy: $<HTMLInputElement>('set-tidy'),
   error: $('set-error'), ok: $('set-ok'), close: $('set-close'), save: $<HTMLButtonElement>('set-save'),
   btn: $<HTMLButtonElement>('settings'),
 };
@@ -2235,6 +2262,7 @@ let setFields: { aliases: Record<string, { get(): string[] }>; allowed: { get():
 function renderSettings(d: SettingsData) {
   setDlg.path.textContent = d.path;
   setDlg.defaults.textContent = d.defaultPlaceholders.join(', ');
+  setDlg.tidy.checked = !!d.plantumlTidy;
   const aliases: Record<string, { get(): string[] }> = {};
   setDlg.aliases.replaceChildren(...d.builtin.map((name) => {
     const row = document.createElement('div');
@@ -2253,6 +2281,7 @@ function renderSettings(d: SettingsData) {
   setDlg.save.disabled = info.readonly;
   setDlg.save.title = info.readonly ? 'specli is running read-only' : '';
   for (const el of setDlg.dlg.querySelectorAll<HTMLInputElement>('.tags input')) el.disabled = info.readonly;
+  setDlg.tidy.disabled = info.readonly;
 }
 
 async function openSettings() {
@@ -2273,7 +2302,7 @@ async function saveSettings() {
   for (const [k, f] of Object.entries(setFields.aliases)) aliases[k] = f.get();
   const r = await api<SettingsData>('/api/config', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ aliases, allowed: setFields.allowed.get(), extraPlaceholders: setFields.extra.get() }),
+    body: JSON.stringify({ aliases, allowed: setFields.allowed.get(), extraPlaceholders: setFields.extra.get(), plantumlTidy: setDlg.tidy.checked }),
   });
   setDlg.save.disabled = false;
   if (!r.ok) { setDlg.error.textContent = r.data?.error ?? `Save failed (${r.status})`; setDlg.error.hidden = false; return; }
@@ -2282,6 +2311,7 @@ async function saveSettings() {
   setDlg.ok.hidden = false;
   const i = await api<Info>('/api/info');
   if (i.ok) info = i.data;
+  schedulePreview();
   await refreshFiles();
 }
 

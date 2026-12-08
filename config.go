@@ -41,6 +41,7 @@ func userConfigPath() string {
 //	  ignore: ["archive/**"]
 //	  require-sections:
 //	    "specs/**": [Goal, Acceptance Criteria]
+//	plantuml-tidy-layout: true            # user config only: right-angle edges and more spacing in PlantUML (Settings)
 //	groups:                               # labelled sets of files, shown as sections above the tree
 //	  context: ["AGENTS.md", ".kiro/steering/**"]   # replaces the built-in list of that name
 //	  adr: ["decisions/**"]
@@ -215,9 +216,15 @@ func applyLintConfig(lc *lintConfig, src string) error {
 				return err
 			}
 			continue
+		case tidyKey:
+			// a UI preference of the user config, read by /api/info
+			if s, _ := v.(string); !strings.EqualFold(s, "true") && !strings.EqualFold(s, "false") {
+				return fmt.Errorf("%s must be true or false", tidyKey)
+			}
+			continue
 		case "lint":
 		default:
-			return fmt.Errorf("unknown key %q (supported: statuses, status-aliases, groups, lint)", key)
+			return fmt.Errorf("unknown key %q (supported: statuses, status-aliases, groups, lint, %s)", key, tidyKey)
 		}
 		sec, ok := v.(map[string]any)
 		if !ok && v != nil {
