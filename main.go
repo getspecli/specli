@@ -32,6 +32,7 @@ type config struct {
 	noOpen        bool
 	readonly      bool
 	includeData   bool
+	all           bool
 	includeHidden bool
 	puServer      string
 	puJar         string
@@ -56,6 +57,8 @@ Options:
   --no-open              Do not open the browser
   --readonly             Disable saving/creating files
   --include-data         Also list non-API .yaml/.yml/.json files (editor only)
+  --all                  List every text file in the folder (editor only), not just spec files.
+                         Implies --include-data. Binary files and files over 5 MB are skipped.
   --include-hidden       Also list files in hidden folders (.kiro, .specify, .claude, .cursor and
                          .github are always listed; .git, node_modules and tool caches never).
                          Env: SPECLI_INCLUDE_HIDDEN=1
@@ -88,6 +91,7 @@ func parseArgs(args []string) (*config, error) {
 	flags.BoolVar(&cfg.noOpen, "no-open", false, "")
 	flags.BoolVar(&cfg.readonly, "readonly", false, "")
 	flags.BoolVar(&cfg.includeData, "include-data", false, "")
+	flags.BoolVar(&cfg.all, "all", false, "")
 	flags.BoolVar(&cfg.includeHidden, "include-hidden", os.Getenv("SPECLI_INCLUDE_HIDDEN") != "", "")
 	flags.StringVar(&cfg.puServer, "plantuml-server", os.Getenv("SPECLI_PLANTUML_SERVER"), "")
 	flags.StringVar(&cfg.puJar, "plantuml-jar", os.Getenv("SPECLI_PLANTUML_JAR"), "")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // FileInfo describes one spec artifact below the served root.
@@ -110,6 +112,7 @@ type detectKey struct {
 type scanner struct {
 	root          string
 	includeData   bool
+	all           bool // --all: also list every other text file (editor only)
 	includeHidden bool
 	mu            sync.Mutex
 	cache         map[detectKey]string
@@ -150,6 +153,35 @@ func (sc *scanner) refreshConfig() {
 }
 
 func mtimeString(t time.Time) string { return strconv.FormatInt(t.UnixNano(), 10) }
+
+// isText reports whether a file with an unknown extension looks like text: no NUL byte and valid UTF-8 in its first 8 KB.
+func (sc *scanner) isText(full string, info fs.FileInfo) bool {
+	key := detectKey{full, info.ModTime().UnixNano(), info.Size()}
+	sc.mu.Lock()
+	k, ok := sc.cache[key]
+	sc.mu.Unlock()
+	if ok {
+		return k == "text"
+	}
+	res := "binary"
+	if f, err := os.Open(full); err == nil {
+		buf, _ := io.ReadAll(io.LimitReader(f, 8192))
+		f.Close()
+		if len(buf) == 8192 {
+			buf = buf[:len(buf)-3] // may end inside a multi-byte character
+		}
+		if !bytes.Contains(buf, []byte{0}) && utf8.Valid(buf) {
+			res = "text"
+		}
+	}
+	sc.mu.Lock()
+	if len(sc.cache) > 5000 {
+		sc.cache = map[detectKey]string{}
+	}
+	sc.cache[key] = res
+	sc.mu.Unlock()
+	return res == "text"
+}
 
 // detect decides whether a yaml/json file is an OpenAPI/Swagger or AsyncAPI document.
 func (sc *scanner) detect(full string, info fs.FileInfo) string {
@@ -323,14 +355,19 @@ func (sc *scanner) scan() ([]FileInfo, error) {
 			return nil
 		}
 		kind := kindByExt(d.Name())
-		if kind == "" {
+		if kind == "" && !sc.all {
 			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
 			return nil
 		}
-		if kind == "data" {
+		if kind == "" {
+			if info.Size() > maxFileSize || !sc.isText(p, info) {
+				return nil
+			}
+			kind = "data"
+		} else if kind == "data" {
 			kind = sc.detect(p, info)
 		}
 		rel, err := filepath.Rel(sc.root, p)

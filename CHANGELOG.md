@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.2
+- New `--all` flag lists every text file in the folder (any extension, `Makefile` and so on) so you can open and edit them in the editor. Binary files, files over 5 MB and the usual skipped folders stay out.
+- When the server stops (Ctrl+C), the web UI blurs the page and shows a "specli has stopped" message, since nothing can be opened or saved any more. The page carries on by itself once specli is restarted, and the tab title gets a "(stopped)" prefix meanwhile.
+
 ## 0.9.1
 - PlantUML: opt-in **Tidy layout** in Settings (`plantuml-tidy-layout: true` in the user config) adds orthogonal lines and more spacing so links overlap less. Off by default; your own `skinparam`s still win.
 - Fix: PlantUML diagrams wider than 8192 px no longer fail with "Diagram too large", and zooming into a diagram stays sharp.

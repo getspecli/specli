@@ -39,6 +39,8 @@ func newServer(cfg *config, root string, static fs.FS, port int) *Server {
 		static: static,
 	}
 	s.sc.includeHidden = cfg.includeHidden
+	s.sc.all = cfg.all
+	s.sc.includeData = cfg.includeData || cfg.all
 	if isLoopback(cfg.host) {
 		p := fmt.Sprint(port)
 		s.allowedHosts = map[string]bool{
@@ -298,9 +300,12 @@ type putRequest struct {
 	EOL       string `json:"eol"`
 }
 
+// supported reports whether a file may be read, written, moved or deleted: a known spec type, or any file with --all.
+func (s *Server) supported(rel string) bool { return s.cfg.all || kindByExt(rel) != "" }
+
 func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 	rel := r.URL.Query().Get("path")
-	if kindByExt(rel) == "" {
+	if !s.supported(rel) {
 		httpErr(w, 400, "unsupported file type")
 		return
 	}
@@ -369,7 +374,7 @@ func (s *Server) handleMove(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, "invalid body: "+err.Error())
 		return
 	}
-	if kindByExt(req.From) == "" || kindByExt(req.To) == "" {
+	if !s.supported(req.From) || !s.supported(req.To) {
 		httpErr(w, 400, "unsupported file type")
 		return
 	}
@@ -414,7 +419,7 @@ func (s *Server) handleCopy(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeWrite(w, r, &req) {
 		return
 	}
-	if kindByExt(req.From) == "" || kindByExt(req.To) == "" {
+	if !s.supported(req.From) || !s.supported(req.To) {
 		httpErr(w, 400, "unsupported file type")
 		return
 	}
@@ -481,7 +486,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeWrite(w, r, &req) {
 		return
 	}
-	if kindByExt(req.Path) == "" {
+	if !s.supported(req.Path) {
 		httpErr(w, 400, "unsupported file type")
 		return
 	}

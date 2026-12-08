@@ -903,3 +903,55 @@ func TestSettingsKeepGroups(t *testing.T) {
 		t.Fatalf("groups lost when saving settings:\n%s", out)
 	}
 }
+
+func TestAllFlagListsEveryTextFile(t *testing.T) {
+	list := func(s *Server) map[string]string {
+		files, err := s.sc.scan()
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]string{}
+		for _, f := range files {
+			m[f.Path] = f.Kind
+		}
+		return m
+	}
+	setup := func(root string) {
+		write(t, root, "a.md", "# A\n")
+		write(t, root, "notes.txt", "plain text\n")
+		write(t, root, "Makefile", "all:\n\techo hi\n")
+		write(t, root, "src/main.go", "package main\n")
+		write(t, root, "other.yaml", "a: 1\n")
+		write(t, root, "bin.dat", "ab\x00cd")
+		write(t, root, "latin1.txt", "caf\xe9")
+		write(t, root, "node_modules/x/y.txt", "skipped\n")
+	}
+
+	s, root := newTestServer(t, nil)
+	setup(root)
+	if got := list(s); !reflect.DeepEqual(got, map[string]string{"a.md": "markdown"}) {
+		t.Fatalf("default scan: %v", got)
+	}
+	if r := do(s, "GET", "/api/file?path=notes.txt", "", nil); r.code != 400 {
+		t.Errorf("without --all a .txt must stay unsupported, got %d", r.code)
+	}
+
+	s, root = newTestServer(t, func(c *config) { c.all = true })
+	setup(root)
+	want := map[string]string{"a.md": "markdown", "notes.txt": "data", "Makefile": "data", "src/main.go": "data", "other.yaml": "data"}
+	if got := list(s); !reflect.DeepEqual(got, want) {
+		t.Fatalf("--all scan\n got  %v\n want %v", got, want)
+	}
+	if r := do(s, "GET", "/api/file?path=notes.txt", "", nil); r.code != 200 {
+		t.Fatalf("GET notes.txt: %d %s", r.code, r.body)
+	}
+	if r := do(s, "PUT", "/api/file?path=notes.txt", `{"content":"changed\n","baseMtime":"","eol":"lf"}`, jsonCT); r.code != 200 {
+		t.Fatalf("PUT notes.txt: %d %s", r.code, r.body)
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "notes.txt")); string(b) != "changed\n" {
+		t.Errorf("notes.txt not saved: %q", b)
+	}
+	if r := do(s, "GET", "/api/file?path=../x.txt", "", nil); r.code == 200 {
+		t.Errorf("path escape must fail even with --all")
+	}
+}

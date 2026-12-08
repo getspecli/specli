@@ -126,6 +126,7 @@ specli [directory] [options]
 | `--no-open` | Do not open the browser |
 | `--readonly` | Disable saving and creating files |
 | `--include-data` | Also list non-API `.yaml`/`.yml`/`.json` files (editor only) |
+| `--all` | List every text file in the folder, not just spec files (editor only; implies `--include-data`; binary files and files over 5 MB are skipped) |
 | `--include-hidden` | Also list files in hidden folders (`.kiro` and `.specify` are always listed; never `.git`, `node_modules`, caches) (`SPECLI_INCLUDE_HIDDEN=1`) |
 | `--plantuml-server URL` | Render PlantUML on a server (e.g. Kroki) instead of the built-in engine. Env: `SPECLI_PLANTUML_SERVER` |
 | `--plantuml-jar PATH` | Render PlantUML with `java -jar PATH`. Env: `SPECLI_PLANTUML_JAR` |

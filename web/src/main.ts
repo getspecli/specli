@@ -1749,7 +1749,12 @@ function connectEvents() {
     }
   };
   // EventSource reconnects on its own; re-sync the tree when it does.
-  es.onopen = () => void refreshFiles();
+  const stopped = $('stopped');
+  const app = $('app');
+  const setStopped = (on: boolean) => { stopped.hidden = !on; app.inert = on; };
+  es.onopen = () => { setStopped(false); document.title = document.title.replace(/^\(stopped\) /, ''); void refreshFiles(); };
+  // The stream breaks when specli is stopped (Ctrl+C) or the network drops.
+  es.onerror = () => { setStopped(true); if (!document.title.startsWith('(stopped) ')) document.title = '(stopped) ' + document.title; };
 }
 
 // ---------- boot ----------
