@@ -753,6 +753,83 @@ func TestGitDiff(t *testing.T) {
 	}
 }
 
+func TestGitCompareWithBranch(t *testing.T) {
+	bin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	s, root := newTestServer(t, nil)
+	run := func(args ...string) {
+		t.Helper()
+		c := exec.Command(bin, append([]string{"-C", root}, args...)...)
+		c.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-b", "main")
+	write(t, root, "a.md", "one\n")
+	write(t, root, "gone.md", "bye\n")
+	write(t, root, "old.md", "keep\nthis\nfile\ncontent\n")
+	run("add", ".")
+	run("commit", "-m", "init")
+	run("checkout", "-q", "-b", "feature")
+	write(t, root, "a.md", "two\n")
+	run("rm", "-q", "gone.md")
+	run("mv", "old.md", "new.md")
+	run("add", ".")
+	run("commit", "-m", "feature work")
+	// main moves on after the fork; that must not show up
+	run("checkout", "-q", "main")
+	write(t, root, "main-only.md", "main\n")
+	run("add", ".")
+	run("commit", "-m", "main work")
+	run("update-ref", "refs/remotes/origin/main", "main")
+	run("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	run("checkout", "-q", "feature")
+	write(t, root, "untracked.md", "u\n")
+
+	r := do(s, "GET", "/api/git/refs", "", nil)
+	want := `[{"name":"main","ref":"refs/heads/main"},{"name":"origin/main","ref":"refs/remotes/origin/main","remote":true}]`
+	if r.code != 200 || strings.TrimSpace(r.body) != want {
+		t.Fatalf("refs: %d %s", r.code, r.body)
+	}
+	review := func(sv *Server) map[string]string {
+		t.Helper()
+		rv, err := sv.git.diffAll("refs/heads/main", sv.readForDiff)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, f := range rv.Files {
+			got[f.Path] = f.Status
+			if f.Error != "" || f.Diff == "" && f.Status != "R" {
+				t.Fatalf("%s: %+v", f.Path, f)
+			}
+		}
+		return got
+	}
+	wantFiles := map[string]string{"a.md": "M", "gone.md": "D", "new.md": "R", "untracked.md": "?"}
+	if got := review(s); !reflect.DeepEqual(got, wantFiles) {
+		t.Fatalf("since main: %v", got)
+	}
+	for _, bad := range []string{"main", "HEAD~1", "--output=x", "refs/heads/feature", "refs/heads/nope"} {
+		if r := do(s, "GET", "/api/git/review?base="+bad, "", nil); r.code != 400 {
+			t.Fatalf("base %q: %d %s", bad, r.code, r.body)
+		}
+	}
+	// serving a subfolder: paths are relative to it and changes outside stay out
+	write(t, root, "sub/in.md", "in\n")
+	run("add", "sub")
+	run("commit", "-m", "sub")
+	subServer, _ := newTestServer(t, nil)
+	subServer.root = filepath.Join(root, "sub")
+	subServer.git = newGitProbe(subServer.root, true)
+	if got := review(subServer); !reflect.DeepEqual(got, map[string]string{"in.md": "A"}) {
+		t.Fatalf("subfolder: %v", got)
+	}
+}
+
 func TestGitDiffEndpoint(t *testing.T) {
 	bin, err := exec.LookPath("git")
 	if err != nil {

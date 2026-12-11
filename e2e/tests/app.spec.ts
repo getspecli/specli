@@ -672,6 +672,32 @@ test('review of all changes shows every changed file as one diff', async ({ page
   await request.post('/api/delete', { data: { path: b } });
 });
 
+test('review can be compared with another branch', async ({ page, request }) => {
+  const g = await (await request.get('/api/git')).json();
+  test.skip(!g.repo, 'needs a git repository');
+  // the shared work folder has no commits, so the branch and its diff are stubbed (the git side is covered by the Go tests)
+  const ref = 'refs/heads/main';
+  await page.route('**/api/git/refs', (r) => r.fulfill({ json: [{ name: 'main', ref }] }));
+  await page.route('**/api/git/review?base=*', (r) => r.fulfill({ json: {
+    base: ref, added: 1, removed: 0,
+    files: [{ path: 'since-main.md', status: 'A', diff: '@@ -0,0 +1,1 @@\n+added on this branch\n', added: 1, removed: 0 }],
+  } }));
+  await page.goto('/');
+  await page.locator('#foot .git-row').click();
+  await page.locator('#git-review').click();
+  await page.locator('#rv-base').selectOption(ref);
+  await expect(page.locator('#rv-files')).toContainText('added on this branch');
+  await expect(page.locator('.rv-file')).toHaveCount(1);
+
+  // the choice is kept when the review is opened again, and HEAD brings the local changes back
+  await page.keyboard.press('Escape');
+  await page.locator('#foot .git-row').click();
+  await page.locator('#git-review').click();
+  await expect(page.locator('#rv-base')).toHaveValue(ref);
+  await page.locator('#rv-base').selectOption('');
+  await expect(page.locator('#rv-files')).not.toContainText('added on this branch');
+});
+
 test('outline, word count and folding sections of a Markdown file', async ({ page, request }) => {
   const path = 'longdoc.md';
   const content = '---\nstatus: draft\n---\n# Long doc\n\nIntro with five words.\n\n## First\n\nOne two three.\n\n### Detail\n\nFour five six seven.\n\n## Second\n\nEight nine.\n\n```\ncode is not counted\n```\n';

@@ -16,8 +16,8 @@ import (
 	"time"
 )
 
-// GitStatus is what /api/git reports. Everything is read-only: specli only ever
-// runs `git rev-parse` and `git status` against the served directory.
+// GitStatus is what /api/git reports. Reading it, like listing branches and diffing,
+// changes nothing in the repository; only commit does.
 type GitStatus struct {
 	Available bool              `json:"available"`        // a git executable was found
 	Repo      bool              `json:"repo"`             // the served directory is inside a work tree
@@ -245,7 +245,7 @@ func (g *gitProbe) diff(rel string, read func(string) ([]byte, error)) (GitDiff,
 	if !ok {
 		return GitDiff{}, fmt.Errorf("%s has no changes", rel)
 	}
-	return g.diffOne(st, rel, kind, read)
+	return g.diffOne("HEAD", st, rel, kind, read)
 }
 
 // Limits for diffAll: a review of a huge change set stays responsive.
@@ -256,32 +256,123 @@ const (
 
 // GitReview is the change of every changed file, in path order.
 type GitReview struct {
+	Base    string    `json:"base,omitempty"` // the compared ref; empty means HEAD
 	Files   []GitDiff `json:"files"`
 	Added   int       `json:"added"`
 	Removed int       `json:"removed"`
 	Omitted int       `json:"omitted,omitempty"` // changed files left out because of the limits
 }
 
-// diffAll returns the diffs of all changed files with one status lookup. Files beyond the
+// GitRef is a branch the working tree can be compared with.
+type GitRef struct {
+	Name   string `json:"name"`             // short name, e.g. main or origin/main
+	Ref    string `json:"ref"`              // full ref name, what diffAll accepts as base
+	Remote bool   `json:"remote,omitempty"` // a remote-tracking branch, as of the last fetch
+}
+
+// refs lists the local and remote-tracking branches, without the checked out one.
+func (g *gitProbe) refs() ([]GitRef, error) {
+	st, err := g.freshStatus()
+	if err != nil {
+		return nil, err
+	}
+	out, err := g.run("for-each-ref", "--format=%(refname)%00%(symref)", "refs/heads", "refs/remotes")
+	if err != nil {
+		return nil, err
+	}
+	refs := []GitRef{}
+	for _, line := range strings.Split(string(out), "\n") {
+		ref, symref, _ := strings.Cut(strings.TrimSpace(line), "\x00")
+		if ref == "" || symref != "" || ref == "refs/heads/"+st.Branch { // symref: origin/HEAD
+			continue
+		}
+		if name, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+			refs = append(refs, GitRef{Name: name, Ref: ref})
+		} else if name, ok := strings.CutPrefix(ref, "refs/remotes/"); ok {
+			refs = append(refs, GitRef{Name: name, Ref: ref, Remote: true})
+		}
+	}
+	return refs, nil
+}
+
+// changesSince lists what the working tree changed since it forked from base: like a
+// merge request, but including uncommitted and untracked files. It returns the merge
+// base commit and a status holding those files.
+func (g *gitProbe) changesSince(base string, st GitStatus) (string, GitStatus, error) {
+	refs, err := g.refs()
+	if err != nil {
+		return "", st, err
+	}
+	// only listed refs are accepted, so base can never be read as a git option or expression
+	known := false
+	for _, r := range refs {
+		known = known || r.Ref == base
+	}
+	if !known {
+		return "", st, errors.New("unknown branch")
+	}
+	out, err := g.run("merge-base", "HEAD", base)
+	if err != nil {
+		return "", st, errors.New("no common history with this branch")
+	}
+	from := strings.TrimSpace(string(out))
+	out, err = g.run("diff", "--name-status", "-z", "-M", "--relative", "--no-ext-diff", from, "--", ".")
+	if err != nil {
+		return "", st, err
+	}
+	res := GitStatus{Files: map[string]string{}, orig: map[string]string{}}
+	recs := strings.Split(string(out), "\x00")
+	for i := 0; i+1 < len(recs); i += 2 {
+		kind, p := recs[i], recs[i+1]
+		switch {
+		case kind == "":
+			continue
+		case kind[0] == 'R' && i+2 < len(recs): // R<score>, old path, new path
+			i++
+			res.orig[recs[i+1]] = p
+			p = recs[i+1]
+			res.Files[p] = "R"
+		case kind[0] == 'T':
+			res.Files[p] = "M"
+		default:
+			res.Files[p] = kind[:1]
+		}
+	}
+	for p, kind := range st.Files {
+		if _, ok := res.Files[p]; !ok && kind == "?" {
+			res.Files[p] = kind
+		}
+	}
+	return from, res, nil
+}
+
+// diffAll returns the diffs of all changed files with one status lookup. An empty base
+// compares with HEAD, otherwise base is a ref listed by refs. Files beyond the
 // limits are counted in Omitted; a file whose diff cannot be built is listed with Error.
-func (g *gitProbe) diffAll(read func(string) ([]byte, error)) (GitReview, error) {
+func (g *gitProbe) diffAll(base string, read func(string) ([]byte, error)) (GitReview, error) {
 	st, err := g.freshStatus()
 	if err != nil {
 		return GitReview{}, err
+	}
+	from := "HEAD"
+	if base != "" {
+		if from, st, err = g.changesSince(base, st); err != nil {
+			return GitReview{}, err
+		}
 	}
 	paths := make([]string, 0, len(st.Files))
 	for p := range st.Files {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
-	rv := GitReview{Files: []GitDiff{}}
+	rv := GitReview{Base: base, Files: []GitDiff{}}
 	budget := maxReviewBytes
 	for i, p := range paths {
 		if i >= maxReviewFiles || budget <= 0 {
 			rv.Omitted = len(paths) - i
 			break
 		}
-		d, err := g.diffOne(st, p, st.Files[p], read)
+		d, err := g.diffOne(from, st, p, st.Files[p], read)
 		if err != nil {
 			d.Path, d.Status, d.Error = p, st.Files[p], err.Error()
 		}
@@ -308,7 +399,7 @@ func (g *gitProbe) freshStatus() (GitStatus, error) {
 	return st, nil
 }
 
-func (g *gitProbe) diffOne(st GitStatus, rel, kind string, read func(string) ([]byte, error)) (GitDiff, error) {
+func (g *gitProbe) diffOne(from string, st GitStatus, rel, kind string, read func(string) ([]byte, error)) (GitDiff, error) {
 	d := GitDiff{Path: rel, Status: kind}
 	switch kind {
 	case "?", "A":
@@ -323,7 +414,7 @@ func (g *gitProbe) diffOne(st GitStatus, rel, kind string, read func(string) ([]
 			d.From = o
 			specs = append(specs, o)
 		}
-		args := append([]string{"--literal-pathspecs", "diff", "HEAD", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "-U3", "--"}, specs...)
+		args := append([]string{"--literal-pathspecs", "diff", from, "--no-color", "--no-ext-diff", "--no-textconv", "-M", "-U3", "--"}, specs...)
 		out, err := g.run(args...)
 		if err != nil {
 			return d, err

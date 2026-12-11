@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.3
+- Compare with a branch: the review view has a **Compare with** picker for local and remote-tracking branches. It shows what changed since the merge base with that branch, like a merge request, including uncommitted and untracked files. Nothing is fetched, so remote branches are as of your last `git fetch`. New read-only endpoint `GET /api/git/refs`; `GET /api/git/review` takes `?base=`.
+
 ## 0.9.2
 - New `--all` flag lists every text file in the folder (any extension, `Makefile` and so on) so you can open and edit them in the editor. Binary files, files over 5 MB and the usual skipped folders stay out.
 - When the server stops (Ctrl+C), the web UI blurs the page and shows a "specli has stopped" message, since nothing can be opened or saved any more. The page carries on by itself once specli is restarted, and the tab title gets a "(stopped)" prefix meanwhile.

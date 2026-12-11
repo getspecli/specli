@@ -61,6 +61,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/git/commit", s.handleGitCommit)
 	mux.HandleFunc("/api/git/diff", s.handleGitDiff)
 	mux.HandleFunc("/api/git/review", s.handleGitReview)
+	mux.HandleFunc("/api/git/refs", s.handleGitRefs)
 	mux.HandleFunc("/api/files", s.handleFiles)
 	mux.HandleFunc("/api/file", s.handleFile)
 	mux.HandleFunc("/api/lint", s.handleLint)
@@ -240,9 +241,20 @@ func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, d)
 }
 
-// handleGitReview returns the changes of all changed files against HEAD (read-only).
+// handleGitRefs lists the branches a review can be compared with (read-only).
+func (s *Server) handleGitRefs(w http.ResponseWriter, r *http.Request) {
+	refs, err := s.git.refs()
+	if err != nil {
+		httpErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, refs)
+}
+
+// handleGitReview returns the changes of all changed files against HEAD, or since the
+// merge base with the branch in ?base= (read-only).
 func (s *Server) handleGitReview(w http.ResponseWriter, r *http.Request) {
-	rv, err := s.git.diffAll(s.readForDiff)
+	rv, err := s.git.diffAll(r.URL.Query().Get("base"), s.readForDiff)
 	if err != nil {
 		httpErr(w, 400, err.Error())
 		return

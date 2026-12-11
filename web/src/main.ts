@@ -1803,8 +1803,8 @@ function renderGitDialog() {
   if (!git) return;
   gitDlg.branch.textContent = git.branch ? `on ${git.branch}` : '';
   const reviewBtn = $<HTMLButtonElement>('git-review');
-  reviewBtn.disabled = !git.changed;
-  reviewBtn.textContent = git.changed ? `Review all ${git.changed} change${git.changed === 1 ? '' : 's'}` : 'Review changes';
+  // enabled on a clean tree too: the review can compare with another branch
+  reviewBtn.textContent = git.changed ? `Review all ${git.changed} change${git.changed === 1 ? '' : 's'}` : 'Compare with a branch';
   const entries = Object.entries(git.files ?? {}).sort(([a], [b]) => a.localeCompare(b));
   for (const p of gitUnchecked) if (!git.files?.[p]) gitUnchecked.delete(p);
   gitDlg.list.replaceChildren(...entries.map(([p, k]) => {
@@ -2042,12 +2042,15 @@ diffDlg.dlg.addEventListener('click', (e) => { if (e.target === diffDlg.dlg) dif
 
 // ---------- review of all changes (like a merge request) ----------
 
-interface ReviewData { files: (GitDiff & { error?: string })[]; added: number; removed: number; omitted?: number; error?: string }
+interface GitRef { name: string; ref: string; remote?: boolean }
+interface ReviewData { base?: string; files: (GitDiff & { error?: string })[]; added: number; removed: number; omitted?: number; error?: string }
 
 const rv = {
   dlg: $<HTMLDialogElement>('rv-dlg'), branch: $('rv-branch'), stat: $('rv-stat'), nav: $('rv-nav'), files: $('rv-files'),
   close: $('rv-close'), collapse: $('rv-collapse'), expand: $('rv-expand'),
+  base: $<HTMLSelectElement>('rv-base'), baseLabel: $('rv-base-label'),
 };
+let rvBase = ''; // full ref compared with; empty means the last commit (HEAD)
 const rvBigLines = 400; // files with a longer diff start collapsed
 // "Viewed" marks, remembered per file until its diff changes
 const rvViewed = new Map<string, string>();
@@ -2167,31 +2170,49 @@ function renderReview(r: ReviewData) {
   if (r.omitted) {
     const more = document.createElement('p');
     more.className = 'rv-more';
-    more.textContent = `${r.omitted} more changed file${r.omitted === 1 ? '' : 's'} not shown. Use the changes dialog to open them one by one.`;
+    more.textContent = `${r.omitted} more changed file${r.omitted === 1 ? '' : 's'} not shown.${r.base ? '' : ' Use the changes dialog to open them one by one.'}`;
     cards.push(more);
   }
-  if (!cards.length) { const c = document.createElement('p'); c.className = 'rv-msg'; c.textContent = 'Working tree clean.'; cards.push(c); }
+  if (!cards.length) { const c = document.createElement('p'); c.className = 'rv-msg'; c.textContent = r.base ? 'No changes compared with this branch.' : 'Working tree clean.'; cards.push(c); }
   const top = rv.files.scrollTop;
   rv.files.replaceChildren(...cards);
   rv.files.scrollTop = top;
 }
 
-let rvLoading = false;
+async function loadRefs() {
+  const r = await api<GitRef[]>('/api/git/refs');
+  const refs = r.ok ? r.data : [];
+  if (!refs.some((x) => x.ref === rvBase)) rvBase = ''; // the branch is gone or now checked out
+  const group = (label: string, list: GitRef[]) => {
+    const g = document.createElement('optgroup');
+    g.label = label;
+    g.append(...list.map((x) => new Option(x.name, x.ref)));
+    return list.length ? [g] : [];
+  };
+  rv.base.replaceChildren(new Option('Last commit (HEAD)', ''),
+    ...group('Branches', refs.filter((x) => !x.remote)), ...group('Remote branches', refs.filter((x) => x.remote)));
+  rv.base.value = rvBase;
+  rv.baseLabel.hidden = !refs.length;
+}
+
+let rvSeq = 0; // only the newest request renders, so switching the branch is never overtaken
 async function loadReview() {
-  if (rvLoading) return;
-  rvLoading = true;
-  const r = await api<ReviewData>('/api/git/review');
-  rvLoading = false;
-  if (!rv.dlg.open) return;
-  if (!r.ok) { rv.files.textContent = r.data?.error ?? 'Could not load the changes.'; rv.nav.replaceChildren(); return; }
+  const seq = ++rvSeq;
+  const r = await api<ReviewData>('/api/git/review' + (rvBase ? '?base=' + enc(rvBase) : ''));
+  if (seq !== rvSeq || !rv.dlg.open) return;
+  if (!r.ok) { rv.files.textContent = r.data?.error ?? 'Could not load the changes.'; rv.nav.replaceChildren(); rv.stat.replaceChildren(); return; }
   renderReview(r.data);
 }
-function openReview() {
-  if (gitDlg.dlg.open) gitDlg.dlg.close();
+function showReviewLoading() {
   rv.files.textContent = 'Loading…';
   rv.nav.replaceChildren();
   rv.stat.replaceChildren();
+}
+async function openReview() {
+  if (gitDlg.dlg.open) gitDlg.dlg.close();
+  showReviewLoading();
   if (!rv.dlg.open) rv.dlg.showModal();
+  await loadRefs();
   void loadReview();
 }
 const reloadReviewSoon = debounce(() => { if (rv.dlg.open) void loadReview(); }, 600);
@@ -2204,7 +2225,14 @@ function setAllFolds(open: boolean) {
     if (open) c.fill?.();
   });
 }
-$('git-review').addEventListener('click', openReview);
+$('git-review').addEventListener('click', () => void openReview());
+rv.base.addEventListener('change', () => {
+  rvBase = rv.base.value;
+  rvViewed.clear(); // marks and folds belong to the diffs of one comparison
+  rvOpen.clear();
+  showReviewLoading();
+  void loadReview();
+});
 rv.close.addEventListener('click', () => rv.dlg.close());
 rv.collapse.addEventListener('click', () => setAllFolds(false));
 rv.expand.addEventListener('click', () => setAllFolds(true));
