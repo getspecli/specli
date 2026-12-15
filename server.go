@@ -226,14 +226,14 @@ func (s *Server) readForDiff(p string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, maxDiffBytes+1))
 }
 
-// handleGitDiff returns the change of one file against HEAD (read-only).
+// handleGitDiff returns the change of one file against HEAD, or since the merge base with ?base= (read-only).
 func (s *Server) handleGitDiff(w http.ResponseWriter, r *http.Request) {
 	rel := r.URL.Query().Get("path")
 	if rel == "" {
 		httpErr(w, 400, "path is required")
 		return
 	}
-	d, err := s.git.diff(rel, s.readForDiff)
+	d, err := s.git.diffSince(rel, r.URL.Query().Get("base"), s.readForDiff)
 	if err != nil {
 		httpErr(w, 400, err.Error())
 		return

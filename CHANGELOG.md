@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.4
+- Changed Markdown files show what changed since the last commit right in the rendered view: new and edited blocks get a green bar, removed text appears struck through in red where it used to be. On by default; the **± Diff** button toggles it, and the bar on top has previous/next change and a link to the full line by line diff. Unsaved edits hide the marks until you save. A **Compare with** picker next to the button switches the baseline from the last commit to any local or remote-tracking branch (changes since the merge base, like the review); `GET /api/git/diff` takes `?base=`.
+
 ## 0.9.3
 - Compare with a branch: the review view has a **Compare with** picker for local and remote-tracking branches. It shows what changed since the merge base with that branch, like a merge request, including uncommitted and untracked files. Nothing is fetched, so remote branches are as of your last `git fetch`. New read-only endpoint `GET /api/git/refs`; `GET /api/git/review` takes `?base=`.
 

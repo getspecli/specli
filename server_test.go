@@ -1032,3 +1032,39 @@ func TestAllFlagListsEveryTextFile(t *testing.T) {
 		t.Errorf("path escape must fail even with --all")
 	}
 }
+
+func TestGitDiffSinceBranch(t *testing.T) {
+	bin, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		c := exec.Command(bin, append([]string{"-C", dir}, args...)...)
+		c.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	read := func(p string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, p)) }
+	g := newGitProbe(dir, true)
+	run("init", "-b", "main")
+	os.WriteFile(filepath.Join(dir, "a.md"), []byte("one\n"), 0o644)
+	run("add", ".")
+	run("commit", "-m", "init")
+	run("branch", "base")
+	os.WriteFile(filepath.Join(dir, "a.md"), []byte("one\ntwo\n"), 0o644)
+	run("commit", "-am", "two")
+
+	if _, err := g.diffSince("a.md", "", read); err == nil {
+		t.Fatal("a committed file has no change against HEAD")
+	}
+	d, err := g.diffSince("a.md", "refs/heads/base", read)
+	if err != nil || d.Added != 1 || d.Removed != 0 {
+		t.Fatalf("since base: %+v %v", d, err)
+	}
+	if _, err := g.diffSince("a.md", "--output=x", read); err == nil {
+		t.Fatal("an unlisted base must be refused")
+	}
+}

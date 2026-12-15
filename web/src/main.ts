@@ -218,6 +218,7 @@ function applyMode() {
     b.classList.toggle('on', b.dataset.mode === m);
     (b as HTMLButtonElement).disabled = doc?.kind === 'data';
   }
+  updateDiffButton();
 }
 
 const restoring = () => restorePv !== null && Date.now() < restorePv.until;
@@ -475,11 +476,97 @@ function frontMatterEl(src: string): HTMLElement {
   return pre;
 }
 
-function renderMarkdown(text: string, docPath: string, seq: number) {
+// ---------- changes against the last commit, shown in the rendered view ----------
+
+// What the diff of a file says about the new text: lines added, and lines removed keyed by the new line they sat before.
+interface MdChanges { added: Set<number>; removed: Map<number, string[]> }
+
+const plainMarked = new Marked(); // renders removed text: no diagrams, no heading ids
+
+function mdChangesOf(d: DiffLine[]): MdChanges {
+  const added = new Set<number>();
+  const removed = new Map<number, string[]>();
+  for (let i = 0; i < d.length; i++) {
+    if (d[i].t === 'add') added.add(d[i].n!);
+    else if (d[i].t === 'del') {
+      let j = i; while (j < d.length && d[j].t === 'del') j++;
+      while (j < d.length && d[j].t === 'meta') j++;
+      const at = j < d.length && d[j].n ? d[j].n! : Infinity;
+      removed.set(at, [...(removed.get(at) ?? []), ...d.slice(i, j).filter((x) => x.t === 'del').map((x) => x.text)]);
+      i = j - 1;
+    }
+  }
+  return { added, removed };
+}
+
+// Renders the top level blocks one by one so the blocks that changed can be marked, with the removed text shown before them.
+function renderMarkdownChanges(text: string, lineOffset: number, ch: MdChanges): string {
+  const tokens = marked.lexer(text);
+  const ghosts = new Map(ch.removed);
+  const ghost = (lines: string[]) => `<div class="df-ghost" title="Removed since the last commit">${plainMarked.parse(lines.join('\n'), { async: false }) as string}</div>`;
+  let out = '';
+  let line = lineOffset + 1;
+  const inRange = (a: number, b: number, set: Iterable<number>) => { for (const n of set) if (n >= a && n <= b) return true; return false; };
+  for (const tok of tokens) {
+    const start = line;
+    const end = start + (tok.raw.replace(/\n+$/, '').split('\n').length - 1);
+    line += tok.raw.split('\n').length - 1;
+    if (tok.type === 'space') continue;
+    let changed = inRange(start, end, ch.added);
+    for (const [at, lines] of [...ghosts]) {
+      if (at <= end) {
+        out += ghost(lines);
+        ghosts.delete(at);
+        if (at > start) changed = true;
+      }
+    }
+    const html = marked.parser([tok]);
+    if (!changed) { out += html; continue; }
+    const t = document.createElement('template');
+    t.innerHTML = html;
+    for (const el of Array.from(t.content.children)) el.classList.add('df-chg');
+    out += t.innerHTML;
+  }
+  for (const lines of ghosts.values()) out += ghost(lines);
+  return out;
+}
+
+function changeBar(count: number, note: string): HTMLElement {
+  const bar = document.createElement('div');
+  bar.className = 'df-bar';
+  const msg = document.createElement('span');
+  msg.className = 'df-bar-msg';
+  msg.textContent = note || `${count} change${count === 1 ? '' : 's'} since ${baseName()}`;
+  bar.append(msg);
+  const btn = (label: string, title: string, fn: () => void) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = label; b.title = title;
+    b.addEventListener('click', fn);
+    bar.append(b);
+  };
+  if (count) {
+    let at = -1;
+    const jump = (dir: number) => {
+      const els = Array.from(els_pvBody().querySelectorAll<HTMLElement>('.df-chg, .df-ghost')).filter((e) => !e.parentElement?.closest('.df-chg, .df-ghost'));
+      if (!els.length) return;
+      at = (at + dir + els.length) % els.length;
+      els[at].scrollIntoView({ block: 'center', behavior: 'smooth' });
+    };
+    btn('↑', 'Previous change', () => jump(-1));
+    btn('↓', 'Next change', () => jump(1));
+  }
+  btn('Full diff', 'Open the line by line diff', () => { if (doc) void openDiff(doc.path, inlineBase); });
+  btn('Hide', 'Show the plain document', () => setInlineChanges(false));
+  return bar;
+}
+const els_pvBody = () => els.pvBody;
+
+function renderMarkdown(text: string, docPath: string, seq: number, changes: MdChanges | null = null, note = '') {
   umlBlocks = [];
   const fm = FRONTMATTER_RE.exec(text);
-  if (fm) text = text.slice(fm[0].length);
-  const html = DOMPurify.sanitize(marked.parse(text, { async: false }) as string);
+  let fmLines = 0;
+  if (fm) { fmLines = fm[0].split('\n').length - 1; text = text.slice(fm[0].length); }
+  const html = DOMPurify.sanitize(changes ? renderMarkdownChanges(text, fmLines, changes) : (marked.parse(text, { async: false }) as string));
   const blocks = umlBlocks;
   const known = new Set(files.map((f) => f.path));
   const box = document.createElement('div');
@@ -518,6 +605,11 @@ function renderMarkdown(text: string, docPath: string, seq: number) {
   }
   if (fm) box.append(frontMatterEl(fm[1]));
   box.append(frag);
+  if (changes || note) {
+    // a removed block directly followed by its replacement counts once
+    const n = Array.from(box.children).filter((e) => (e.classList.contains('df-chg') || e.classList.contains('df-ghost')) && !(e.classList.contains('df-chg') && e.previousElementSibling?.classList.contains('df-ghost'))).length;
+    box.prepend(changeBar(n, note));
+  }
   els.pvBody.className = '';
   els.pvBody.replaceChildren(box);
   setupFolds(box, docPath);
@@ -886,7 +978,16 @@ async function renderPreview() {
   if (kind !== 'openapi') { swagger = null; swaggerFor = null; }
   if (kind !== 'openapi' && kind !== 'asyncapi' && kind !== 'jsonschema' && kind !== 'bpmn' && kind !== 'dmn') setPreviewError(null);
   if (kind === 'markdown') {
-    renderMarkdown(text, path, seq);
+    let changes: MdChanges | null = null, note = '';
+    if (inlineChangesOn(path)) {
+      if (isDirty) note = `Unsaved edits: save to see what changed since ${baseName()}`;
+      else {
+        changes = await loadMdChanges(path);
+        if (seq !== renderSeq) return;
+        if (!changes) note = `No changes compared with ${baseName()}`;
+      }
+    }
+    renderMarkdown(text, path, seq, changes, note);
   } else if (kind === 'plantuml' || kind === 'mermaid' || kind === 'dot' || kind === 'drawio' || kind === 'excalidraw') {
     els.pvBody.className = '';
     const box = document.createElement('div');
@@ -1913,6 +2014,7 @@ async function refreshGit() {
     gitRow.hidden = false;
   }
   if (JSON.stringify(git.files ?? {}) !== before) renderTree();
+  if (git.repo && (!inlineRefs.length || git.branch !== refsBranch)) { refsBranch = git.branch; void loadInlineRefs(); }
   updateDiffButton();
   if (gitDlg.dlg.open) renderGitDialog();
   if (rv.dlg.open) reloadReviewSoon();
@@ -2004,7 +2106,7 @@ function diffRow(l: DiffLine): HTMLElement {
   return row;
 }
 
-async function openDiff(path: string) {
+async function openDiff(path: string, base = '') {
   diffDlg.path.textContent = path;
   diffDlg.stat.replaceChildren();
   diffDlg.sub.hidden = true;
@@ -2013,7 +2115,7 @@ async function openDiff(path: string) {
   diffDlg.open.hidden = !entry;
   if (entry) diffDlg.open.href = hashFor(path);
   if (!diffDlg.dlg.open) diffDlg.dlg.showModal();
-  const r = await api<GitDiff & { error?: string }>('/api/git/diff?path=' + enc(path));
+  const r = await api<GitDiff & { error?: string }>('/api/git/diff?path=' + enc(path) + (base ? '&base=' + enc(base) : ''));
   if (!r.ok) { diffDlg.body.textContent = r.data.error ?? 'Could not load the diff.'; return; }
   const d = r.data;
   const add = document.createElement('span'); add.className = 'df-add-n'; add.textContent = `+${d.added}`;
@@ -2029,13 +2131,82 @@ async function openDiff(path: string) {
   diffDlg.body.scrollTop = 0;
 }
 
+// Markdown with changes shows them right in the rendered view (on by default); the button toggles that.
+let inlineChanges = localStorage.getItem('specli-inline-diff') !== '0';
+let mdChanges: { key: string; data: MdChanges | null } | null = null;
+let mdChangesShown = '';
+
+// Branch the preview compares with (a full ref); empty means the last commit.
+let inlineBase = localStorage.getItem('specli-inline-base') ?? '';
+let inlineRefs: GitRef[] = [];
+let refsBranch: string | undefined;
+const diffBase = $<HTMLSelectElement>('diff-base');
+
+const changesKey = (path: string) => `${path}|${doc?.mtime}|${git?.files?.[path]}|${inlineBase}`;
+const inlineCapable = (path: string) => doc?.kind === 'markdown' && (inlineBase ? !!git?.repo : ['M', 'R'].includes(git?.files?.[path] ?? ''));
+const baseName = () => inlineRefs.find((r) => r.ref === inlineBase)?.name ?? 'the last commit';
+const inlineChangesOn = (path: string) => inlineChanges && inlineCapable(path);
+
+async function loadMdChanges(path: string): Promise<MdChanges | null> {
+  const key = changesKey(path);
+  if (mdChanges?.key !== key) {
+    const r = await api<GitDiff & { error?: string }>('/api/git/diff?path=' + enc(path) + (inlineBase ? '&base=' + enc(inlineBase) : ''));
+    mdChanges = { key, data: r.ok && !r.data.binary && r.data.diff.trim() ? mdChangesOf(parseDiff(r.data.diff)) : null };
+  }
+  mdChangesShown = key;
+  return mdChanges.data;
+}
+
+function setInlineChanges(on: boolean) {
+  inlineChanges = on;
+  try { localStorage.setItem('specli-inline-diff', on ? '1' : '0'); } catch { /* ignore */ }
+  updateDiffButton();
+  const sc = els.pvBody.parentElement;
+  const top = sc?.scrollTop ?? 0;
+  void renderPreview().then(() => { if (sc) sc.scrollTop = top; });
+}
+
 function updateDiffButton() {
   const k = doc ? git?.files?.[doc.path] : undefined;
-  diffBtn.hidden = !k;
-  if (k) diffBtn.title = `${gitLabels[k] ?? 'Changed'}: show what changed against the last commit`;
+  const md = doc?.kind === 'markdown' && !!git?.repo && inlineRefs.length > 0 && effectiveMode() !== 'edit';
+  diffBase.hidden = !md;
+  diffBase.value = inlineBase;
+  diffBtn.hidden = !k && !(md && inlineBase);
+  if (!doc || diffBtn.hidden) return;
+  const inline = inlineCapable(doc.path) && effectiveMode() !== 'edit';
+  diffBtn.classList.toggle('on', inline && inlineChanges);
+  diffBtn.title = inline
+    ? (inlineChanges ? 'Showing changes in the preview: click to hide them' : 'Show the changes since the last commit in the preview')
+    : `${gitLabels[k ?? ''] ?? 'Changed'}: show what changed against the last commit`;
+  // after a save or a commit the marks in the preview are stale
+  if (inline && inlineChanges && !isDirty && mdChangesShown !== changesKey(doc.path)) schedulePreview();
 }
 const diffBtn = $<HTMLButtonElement>('diff');
-diffBtn.addEventListener('click', () => { if (doc) void openDiff(doc.path); });
+async function loadInlineRefs() {
+  const r = await api<GitRef[]>('/api/git/refs');
+  inlineRefs = r.ok ? r.data : [];
+  if (inlineBase && !inlineRefs.some((x) => x.ref === inlineBase)) inlineBase = ''; // gone or now checked out
+  const group = (label: string, list: GitRef[]) => {
+    const g = document.createElement('optgroup');
+    g.label = label;
+    g.append(...list.map((x) => new Option(refLabel(x), x.ref)));
+    return list.length ? [g] : [];
+  };
+  diffBase.replaceChildren(new Option('vs last commit', ''),
+    ...group('Branches', inlineRefs.filter((x) => !x.remote)), ...group('Remote branches', inlineRefs.filter((x) => x.remote)));
+  updateDiffButton();
+}
+diffBase.addEventListener('change', () => {
+  inlineBase = diffBase.value;
+  try { localStorage.setItem('specli-inline-base', inlineBase); } catch { /* ignore */ }
+  mdChanges = null;
+  setInlineChanges(true);
+});
+diffBtn.addEventListener('click', () => {
+  if (!doc) return;
+  if (inlineCapable(doc.path) && effectiveMode() !== 'edit') setInlineChanges(!inlineChanges);
+  else void openDiff(doc.path);
+});
 diffDlg.close.addEventListener('click', () => diffDlg.dlg.close());
 diffDlg.open.addEventListener('click', () => { diffDlg.dlg.close(); if (gitDlg.dlg.open) gitDlg.dlg.close(); });
 diffDlg.dlg.addEventListener('click', (e) => { if (e.target === diffDlg.dlg) diffDlg.dlg.close(); });
@@ -2043,6 +2214,11 @@ diffDlg.dlg.addEventListener('click', (e) => { if (e.target === diffDlg.dlg) dif
 // ---------- review of all changes (like a merge request) ----------
 
 interface GitRef { name: string; ref: string; remote?: boolean }
+// Picker label of a branch. The remote copy of the checked out branch is spelled out: it shows what is not pushed yet.
+function refLabel(x: GitRef): string {
+  const cur = git?.branch;
+  return x.remote && cur && x.name.split('/').slice(1).join('/') === cur ? `${x.name} (remote of this branch: unpushed changes)` : x.name;
+}
 interface ReviewData { base?: string; files: (GitDiff & { error?: string })[]; added: number; removed: number; omitted?: number; error?: string }
 
 const rv = {
@@ -2186,7 +2362,7 @@ async function loadRefs() {
   const group = (label: string, list: GitRef[]) => {
     const g = document.createElement('optgroup');
     g.label = label;
-    g.append(...list.map((x) => new Option(x.name, x.ref)));
+    g.append(...list.map((x) => new Option(refLabel(x), x.ref)));
     return list.length ? [g] : [];
   };
   rv.base.replaceChildren(new Option('Last commit (HEAD)', ''),

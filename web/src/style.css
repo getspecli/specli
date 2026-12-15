@@ -298,6 +298,17 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 /* diff of a changed file */
 #diff { color: var(--accent); }
+#diff-base { font-size: 12px; max-width: 150px; padding: 2px 4px; }
+#diff.on { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+/* changes shown in the rendered Markdown */
+.md .df-chg { box-shadow: -10px 0 0 -6px #2f855a; background: color-mix(in srgb, #2f855a 9%, transparent); border-radius: 3px; }
+.md pre.df-chg, .md table.df-chg { box-shadow: -10px 0 0 -6px #2f855a; }
+.df-ghost { box-shadow: -10px 0 0 -6px var(--err); background: color-mix(in srgb, var(--err) 9%, transparent); border-radius: 3px; margin: 0 0 1em; padding: 1px 0; opacity: .8; }
+.df-ghost > * { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--err) 60%, transparent); margin-top: 0; margin-bottom: .4em; }
+.df-ghost pre { text-decoration: none; }
+.df-bar { position: sticky; top: -1px; z-index: 5; display: flex; gap: 6px; align-items: center; margin-bottom: 14px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--side); font-size: 12px; }
+.df-bar-msg { margin-right: auto; color: var(--muted); }
+.df-bar button { font-size: 12px; padding: 2px 8px; }
 #diff-dlg { border: 1px solid var(--border); border-radius: 12px; padding: 0; background: var(--bg); color: var(--fg); width: min(980px, calc(100vw - 32px)); box-shadow: 0 24px 60px rgba(0,0,0,.35); }
 #diff-dlg::backdrop { background: rgba(0,0,0,.5); }
 #diff-form { display: flex; flex-direction: column; gap: 12px; padding: 20px 22px; }

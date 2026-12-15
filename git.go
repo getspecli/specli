@@ -237,15 +237,26 @@ const maxDiffBytes = 1 << 20
 // New files (untracked or added) are shown as all-added from their current content,
 // which also covers repositories without a first commit. read loads such a file.
 func (g *gitProbe) diff(rel string, read func(string) ([]byte, error)) (GitDiff, error) {
+	return g.diffSince(rel, "", read)
+}
+
+// diffSince is diff against the merge base with the branch base (a ref from refs), or against HEAD when base is empty.
+func (g *gitProbe) diffSince(rel, base string, read func(string) ([]byte, error)) (GitDiff, error) {
 	st, err := g.freshStatus()
 	if err != nil {
 		return GitDiff{}, err
+	}
+	from := "HEAD"
+	if base != "" {
+		if from, st, err = g.changesSince(base, st); err != nil {
+			return GitDiff{}, err
+		}
 	}
 	kind, ok := st.Files[rel]
 	if !ok {
 		return GitDiff{}, fmt.Errorf("%s has no changes", rel)
 	}
-	return g.diffOne("HEAD", st, rel, kind, read)
+	return g.diffOne(from, st, rel, kind, read)
 }
 
 // Limits for diffAll: a review of a huge change set stays responsive.
